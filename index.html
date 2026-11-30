@@ -1,0 +1,101 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#e8476a">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-title" content="Puntos">
+  <meta name="apple-mobile-web-app-status-bar-style" content="default">
+  <link rel="manifest" href="manifest.json">
+  <link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
+  <link rel="icon" type="image/png" href="icons/icon-192.png">
+  <link rel="stylesheet" href="style.css">
+  <title>Puntos</title>
+</head>
+<body>
+
+  <!-- Pantalla de carga -->
+  <section id="cargando" class="pantalla centrada">
+    <div class="logo">💗</div>
+  </section>
+
+  <!-- Login -->
+  <section id="login" class="pantalla centrada oculto">
+    <div class="logo">💗</div>
+    <h1>Puntos</h1>
+    <p class="suave">Entra con tu cuenta</p>
+    <form id="form-login" class="tarjeta formulario">
+      <input id="login-email" type="email" placeholder="Email" autocomplete="email" required>
+      <input id="login-pass" type="password" placeholder="Contraseña" autocomplete="current-password" required>
+      <button type="submit" class="boton">Entrar</button>
+      <p id="login-error" class="error"></p>
+    </form>
+  </section>
+
+  <!-- App -->
+  <div id="app" class="oculto">
+    <header class="cabecera">
+      <h1 id="titulo">Inicio</h1>
+    </header>
+
+    <main>
+      <!-- INICIO -->
+      <section id="vista-inicio" class="vista">
+        <div id="saldos" class="saldos"></div>
+        <p id="aviso-pareja" class="aviso oculto">Tu pareja todavía no ha entrado en la app. Cuando inicie sesión podréis daros puntos.</p>
+
+        <form id="form-dar" class="tarjeta formulario">
+          <h2 id="titulo-dar">Dar puntos</h2>
+          <div class="chips">
+            <button type="button" class="chip" data-cant="1">+1</button>
+            <button type="button" class="chip activo" data-cant="5">+5</button>
+            <button type="button" class="chip" data-cant="10">+10</button>
+            <button type="button" class="chip" data-cant="20">+20</button>
+          </div>
+          <input id="dar-cantidad" type="number" min="1" max="1000" step="1" value="5" inputmode="numeric" required>
+          <input id="dar-motivo" type="text" maxlength="120" placeholder="¿Por qué? (cenar, ayudar, un abrazo…)">
+          <button type="submit" id="btn-dar" class="boton">Dar puntos</button>
+        </form>
+
+        <div class="tarjeta ajustes">
+          <button type="button" class="enlace" id="btn-nombre">Cambiar mi nombre</button>
+          <button type="button" class="enlace" id="btn-salir">Cerrar sesión</button>
+        </div>
+      </section>
+
+      <!-- RECOMPENSAS -->
+      <section id="vista-recompensas" class="vista oculto">
+        <h2 class="subtitulo">Para canjear</h2>
+        <div id="lista-canje" class="lista"></div>
+
+        <h2 class="subtitulo" id="titulo-ofrecidas">Las que ofreces</h2>
+        <div id="lista-ofrecidas" class="lista"></div>
+
+        <form id="form-rec" class="tarjeta formulario">
+          <h2>Nueva recompensa</h2>
+          <input id="rec-nombre" type="text" maxlength="80" placeholder="Ej.: Masaje de 15 minutos" required>
+          <input id="rec-coste" type="number" min="1" max="10000" step="1" inputmode="numeric" placeholder="Coste en puntos" required>
+          <button type="submit" class="boton">Añadir recompensa</button>
+        </form>
+      </section>
+
+      <!-- HISTORIAL -->
+      <section id="vista-historial" class="vista oculto">
+        <div id="lista-hist" class="lista"></div>
+      </section>
+    </main>
+
+    <nav class="barra">
+      <button type="button" class="tab activo" data-tab="inicio"><span>🏠</span>Inicio</button>
+      <button type="button" class="tab" data-tab="recompensas"><span>🎁</span>Recompensas</button>
+      <button type="button" class="tab" data-tab="historial"><span>🕑</span>Historial</button>
+    </nav>
+  </div>
+
+  <div id="toast" class="toast"></div>
+
+  <script type="module" src="app.js"></script>
+</body>
+</html>

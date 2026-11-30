@@ -1,0 +1,317 @@
+import { initializeApp } from "https://www.gstatic.com/firebasejs/10.14.1/firebase-app.js";
+import {
+  getAuth, onAuthStateChanged, signInWithEmailAndPassword, signOut
+} from "https://www.gstatic.com/firebasejs/10.14.1/firebase-auth.js";
+import {
+  getFirestore, collection, doc, getDoc, setDoc, addDoc, deleteDoc,
+  onSnapshot, serverTimestamp
+} from "https://www.gstatic.com/firebasejs/10.14.1/firebase-firestore.js";
+import { firebaseConfig } from "./firebase-config.js";
+
+const app = initializeApp(firebaseConfig);
+const auth = getAuth(app);
+const db = getFirestore(app);
+
+/* ---------- Utilidades ---------- */
+const $ = (sel) => document.querySelector(sel);
+const esc = (s) =>
+  String(s ?? "").replace(/[&<>"']/g, (c) => ({
+    "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;"
+  }[c]));
+
+let toastTimer;
+function toast(msg) {
+  const t = $("#toast");
+  t.textContent = msg;
+  t.classList.add("visible");
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => t.classList.remove("visible"), 2600);
+}
+
+function mostrarPantalla(id) {
+  for (const p of ["cargando", "login", "app"]) {
+    $("#" + p).classList.toggle("oculto", p !== id);
+  }
+}
+
+function fechaCorta(ms) {
+  return new Date(ms).toLocaleString("es-ES", {
+    day: "2-digit", month: "short", hour: "2-digit", minute: "2-digit"
+  });
+}
+
+/* ---------- Estado ---------- */
+let me = null;          // usuario autenticado
+let users = {};         // { uid: { nombre, email } }
+let movs = [];          // movimientos (dar / canje)
+let recs = [];          // recompensas
+let unsubs = [];
+let tabActual = "inicio";
+
+const nombreDe = (uid) => users[uid]?.nombre || "Alguien";
+const parejaId = () => Object.keys(users).find((id) => id !== me?.uid) || null;
+
+function saldo(uid) {
+  let total = 0;
+  for (const m of movs) {
+    if (m.tipo === "dar" && m.para === uid) total += m.puntos;
+    if (m.tipo === "canje" && m.de === uid) total -= m.puntos;
+  }
+  return total;
+}
+
+function fallo(e) {
+  console.error(e);
+  toast("Error con la base de datos. Revisa las reglas de Firestore.");
+}
+
+/* ---------- Autenticación ---------- */
+$("#form-login").addEventListener("submit", async (e) => {
+  e.preventDefault();
+  const error = $("#login-error");
+  error.textContent = "";
+  try {
+    await signInWithEmailAndPassword(auth, $("#login-email").value.trim(), $("#login-pass").value);
+  } catch (err) {
+    const credenciales = ["auth/invalid-credential", "auth/wrong-password", "auth/user-not-found", "auth/invalid-email"];
+    error.textContent = credenciales.includes(err.code)
+      ? "Email o contraseña incorrectos."
+      : "No se pudo iniciar sesión. Inténtalo de nuevo.";
+  }
+});
+
+$("#btn-salir").addEventListener("click", () => signOut(auth));
+
+onAuthStateChanged(auth, async (user) => {
+  unsubs.forEach((u) => u());
+  unsubs = [];
+
+  if (!user) {
+    me = null; users = {}; movs = []; recs = [];
+    mostrarPantalla("login");
+    return;
+  }
+
+  me = user;
+  mostrarPantalla("app");
+
+  try {
+    const ref = doc(db, "users", user.uid);
+    const snap = await getDoc(ref);
+    if (!snap.exists()) {
+      const base = (user.email || "yo").split("@")[0];
+      await setDoc(ref, {
+        nombre: base.charAt(0).toUpperCase() + base.slice(1),
+        email: user.email || ""
+      });
+    }
+  } catch (e) { fallo(e); }
+
+  unsubs.push(onSnapshot(collection(db, "users"), (s) => {
+    users = {};
+    s.forEach((d) => (users[d.id] = d.data()));
+    render();
+  }, fallo));
+
+  unsubs.push(onSnapshot(collection(db, "movimientos"), (s) => {
+    movs = s.docs.map((d) => {
+      const data = d.data({ serverTimestamps: "estimate" });
+      return { id: d.id, ...data, ms: data.fecha?.toMillis?.() ?? Date.now() };
+    });
+    render();
+  }, fallo));
+
+  unsubs.push(onSnapshot(collection(db, "recompensas"), (s) => {
+    recs = s.docs.map((d) => ({ id: d.id, ...d.data() }));
+    render();
+  }, fallo));
+});
+
+/* ---------- Navegación ---------- */
+const titulos = { inicio: "Inicio", recompensas: "Recompensas", historial: "Historial" };
+
+document.querySelectorAll(".tab").forEach((btn) => {
+  btn.addEventListener("click", () => {
+    tabActual = btn.dataset.tab;
+    document.querySelectorAll(".tab").forEach((b) => b.classList.toggle("activo", b === btn));
+    for (const v of Object.keys(titulos)) {
+      $("#vista-" + v).classList.toggle("oculto", v !== tabActual);
+    }
+    $("#titulo").textContent = titulos[tabActual];
+    window.scrollTo(0, 0);
+  });
+});
+
+/* ---------- Dar puntos ---------- */
+document.querySelectorAll(".chip").forEach((chip) => {
+  chip.addEventListener("click", () => {
+    $("#dar-cantidad").value = chip.dataset.cant;
+    document.querySelectorAll(".chip").forEach((c) => c.classList.toggle("activo", c === chip));
+  });
+});
+
+$("#dar-cantidad").addEventListener("input", () => {
+  const v = $("#dar-cantidad").value;
+  document.querySelectorAll(".chip").forEach((c) => c.classList.toggle("activo", c.dataset.cant === v));
+});
+
+$("#form-dar").addEventListener("submit", (e) => {
+  e.preventDefault();
+  const pid = parejaId();
+  if (!pid) return toast("Tu pareja todavía no ha entrado en la app.");
+
+  const puntos = parseInt($("#dar-cantidad").value, 10);
+  if (!(puntos >= 1 && puntos <= 1000)) return toast("Pon una cantidad entre 1 y 1000.");
+
+  const motivo = $("#dar-motivo").value.trim().slice(0, 120);
+  addDoc(collection(db, "movimientos"), {
+    tipo: "dar", de: me.uid, para: pid, puntos, motivo, fecha: serverTimestamp()
+  }).catch(fallo);
+
+  $("#dar-motivo").value = "";
+  toast(`+${puntos} para ${nombreDe(pid)} 💗`);
+});
+
+/* ---------- Recompensas ---------- */
+$("#form-rec").addEventListener("submit", (e) => {
+  e.preventDefault();
+  const pid = parejaId();
+  if (!pid) return toast("Tu pareja todavía no ha entrado en la app.");
+
+  const nombre = $("#rec-nombre").value.trim().slice(0, 80);
+  const coste = parseInt($("#rec-coste").value, 10);
+  if (!nombre || !(coste >= 1 && coste <= 10000)) return toast("Revisa el nombre y el coste.");
+
+  addDoc(collection(db, "recompensas"), {
+    nombre, coste, creadaPor: me.uid, paraUid: pid, fecha: serverTimestamp()
+  }).catch(fallo);
+
+  $("#rec-nombre").value = "";
+  $("#rec-coste").value = "";
+  toast("Recompensa añadida 🎁");
+});
+
+// Clics en las listas (canjear / borrar), delegados porque se redibujan
+document.addEventListener("click", (e) => {
+  const btn = e.target.closest("[data-accion]");
+  if (!btn) return;
+  const id = btn.dataset.id;
+
+  if (btn.dataset.accion === "canjear") {
+    const r = recs.find((x) => x.id === id);
+    if (!r) return;
+    if (saldo(me.uid) < r.coste) return toast("No tienes puntos suficientes.");
+    if (!confirm(`¿Canjear "${r.nombre}" por ${r.coste} puntos?`)) return;
+    addDoc(collection(db, "movimientos"), {
+      tipo: "canje", de: me.uid, puntos: r.coste, motivo: r.nombre, fecha: serverTimestamp()
+    }).catch(fallo);
+    toast("¡Canjeado! 🎉");
+  }
+
+  if (btn.dataset.accion === "borrar") {
+    if (!confirm("¿Borrar esta recompensa?")) return;
+    deleteDoc(doc(db, "recompensas", id)).catch(fallo);
+  }
+});
+
+/* ---------- Nombre ---------- */
+$("#btn-nombre").addEventListener("click", () => {
+  const actual = nombreDe(me.uid);
+  const nuevo = prompt("¿Cómo quieres que te vea tu pareja?", actual);
+  if (nuevo && nuevo.trim()) {
+    setDoc(doc(db, "users", me.uid), { nombre: nuevo.trim().slice(0, 30) }, { merge: true }).catch(fallo);
+  }
+});
+
+/* ---------- Dibujado ---------- */
+function render() {
+  if (!me) return;
+  const pid = parejaId();
+  const nombrePareja = pid ? nombreDe(pid) : "tu pareja";
+
+  // Inicio
+  let saldosHtml = `
+    <div class="saldo mio">
+      <div class="nombre">Tú · ${esc(nombreDe(me.uid))}</div>
+      <div class="numero">${saldo(me.uid)}</div>
+      <div class="unidad">puntos</div>
+    </div>`;
+  if (pid) {
+    saldosHtml += `
+    <div class="saldo">
+      <div class="nombre">${esc(nombrePareja)}</div>
+      <div class="numero">${saldo(pid)}</div>
+      <div class="unidad">puntos</div>
+    </div>`;
+  }
+  $("#saldos").innerHTML = saldosHtml;
+  $("#saldos").style.gridTemplateColumns = pid ? "1fr 1fr" : "1fr";
+  $("#aviso-pareja").classList.toggle("oculto", !!pid);
+  $("#titulo-dar").textContent = `Dar puntos a ${nombrePareja}`;
+  $("#btn-dar").disabled = !pid;
+
+  // Recompensas para canjear (las que mi pareja ha creado para mí)
+  const misPuntos = saldo(me.uid);
+  const paraMi = recs.filter((r) => r.paraUid === me.uid).sort((a, b) => a.coste - b.coste);
+  $("#lista-canje").innerHTML = paraMi.length
+    ? paraMi.map((r) => `
+      <div class="item">
+        <div class="icono">🎁</div>
+        <div class="texto">
+          <div class="titulo">${esc(r.nombre)}</div>
+          <div class="detalle">Por ${esc(nombreDe(r.creadaPor))}</div>
+        </div>
+        <div class="coste">${r.coste}</div>
+        <button class="boton chico" data-accion="canjear" data-id="${r.id}" ${misPuntos < r.coste ? "disabled" : ""}>Canjear</button>
+      </div>`).join("")
+    : `<div class="vacio">Todavía no hay recompensas para ti.</div>`;
+
+  // Recompensas que yo ofrezco
+  $("#titulo-ofrecidas").textContent = `Las que ofreces a ${nombrePareja}`;
+  const ofrecidas = recs.filter((r) => r.creadaPor === me.uid).sort((a, b) => a.coste - b.coste);
+  $("#lista-ofrecidas").innerHTML = ofrecidas.length
+    ? ofrecidas.map((r) => `
+      <div class="item">
+        <div class="texto">
+          <div class="titulo">${esc(r.nombre)}</div>
+        </div>
+        <div class="coste">${r.coste}</div>
+        <button class="boton chico peligro" data-accion="borrar" data-id="${r.id}">Borrar</button>
+      </div>`).join("")
+    : `<div class="vacio">Aún no has creado ninguna.</div>`;
+
+  // Historial
+  const orden = [...movs].sort((a, b) => b.ms - a.ms);
+  $("#lista-hist").innerHTML = orden.length
+    ? orden.map((m) => {
+        if (m.tipo === "dar") {
+          const motivo = m.motivo ? ` · ${esc(m.motivo)}` : "";
+          return `
+          <div class="item">
+            <div class="icono">💗</div>
+            <div class="texto">
+              <div class="titulo">${esc(nombreDe(m.de))} → ${esc(nombreDe(m.para))}</div>
+              <div class="detalle">${fechaCorta(m.ms)}${motivo}</div>
+            </div>
+            <div class="cantidad mas">+${m.puntos}</div>
+          </div>`;
+        }
+        return `
+        <div class="item">
+          <div class="icono">🎁</div>
+          <div class="texto">
+            <div class="titulo">${esc(nombreDe(m.de))} canjeó «${esc(m.motivo)}»</div>
+            <div class="detalle">${fechaCorta(m.ms)}</div>
+          </div>
+          <div class="cantidad menos">−${m.puntos}</div>
+        </div>`;
+      }).join("")
+    : `<div class="vacio">Aquí aparecerá todo lo que hagáis.</div>`;
+}
+
+/* ---------- Service worker (PWA) ---------- */
+if ("serviceWorker" in navigator) {
+  window.addEventListener("load", () => {
+    navigator.serviceWorker.register("sw.js").catch(() => {});
+  });
+}
