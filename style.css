@@ -133,7 +133,7 @@ input:focus { outline: 2px solid var(--rosa); border-color: transparent; }
   padding: 6px 4px;
   cursor: pointer;
 }
-.ajustes { display: flex; justify-content: space-between; }
+.ajustes { display: flex; justify-content: space-between; flex-wrap: wrap; gap: 4px 12px; }
 
 .error { color: var(--rojo); min-height: 1.2em; margin: 0; font-size: 14px; }
 .aviso {

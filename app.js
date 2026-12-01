@@ -170,6 +170,7 @@ $("#form-dar").addEventListener("submit", (e) => {
 
   $("#dar-motivo").value = "";
   toast(`+${puntos} para ${nombreDe(pid)} 💗`);
+  avisar(pid, `💗 ${nombreDe(me.uid)} te ha dado **+${puntos}** puntos${motivo ? ` — ${motivo}` : ""}`);
 });
 
 /* ---------- Recompensas ---------- */
@@ -206,6 +207,7 @@ document.addEventListener("click", (e) => {
       tipo: "canje", de: me.uid, puntos: r.coste, motivo: r.nombre, fecha: serverTimestamp()
     }).catch(fallo);
     toast("¡Canjeado! 🎉");
+    avisar(r.creadaPor, `🎁 ${nombreDe(me.uid)} ha canjeado **${r.nombre}** (−${r.coste} puntos)`);
   }
 
   if (btn.dataset.accion === "borrar") {
@@ -221,6 +223,42 @@ $("#btn-nombre").addEventListener("click", () => {
   if (nuevo && nuevo.trim()) {
     setDoc(doc(db, "users", me.uid), { nombre: nuevo.trim().slice(0, 30) }, { merge: true }).catch(fallo);
   }
+});
+
+/* ---------- Avisos por Discord ---------- */
+function enviarWebhook(url, texto) {
+  const datos = new FormData();
+  datos.append("payload_json", JSON.stringify({
+    content: texto,
+    username: "Good Puppy",
+    allowed_mentions: { parse: [] }
+  }));
+  // no-cors: Discord no devuelve cabeceras CORS, pero el mensaje se entrega igualmente
+  fetch(url, { method: "POST", body: datos, mode: "no-cors" }).catch(() => {});
+}
+
+function avisar(uidDestino, texto) {
+  const url = users[uidDestino]?.webhook;
+  if (url) enviarWebhook(url, texto);
+}
+
+$("#btn-webhook").addEventListener("click", () => {
+  const actual = users[me.uid]?.webhook || "";
+  const entrada = prompt(
+    "Pega la URL del webhook de Discord donde quieres recibir los avisos (vacío = desactivar):",
+    actual
+  );
+  if (entrada === null) return;
+  const url = entrada.trim();
+  if (url && !/^https:\/\/(discord|discordapp)\.com\/api\/webhooks\//.test(url)) {
+    return toast("Esa URL no parece un webhook de Discord.");
+  }
+  setDoc(doc(db, "users", me.uid), { webhook: url }, { merge: true })
+    .then(() => {
+      toast(url ? "Avisos activados 🔔" : "Avisos desactivados");
+      if (url) enviarWebhook(url, "✅ Avisos de Good Puppy activados");
+    })
+    .catch(fallo);
 });
 
 /* ---------- Dibujado ---------- */
