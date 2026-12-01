@@ -160,6 +160,21 @@ input:focus { outline: 2px solid var(--rosa); border-color: transparent; }
 }
 .chip.activo { background: var(--rosa); color: #fff; border-color: var(--rosa); }
 
+/* Selector Dar / Quitar */
+.modo {
+  flex: 1;
+  font: inherit;
+  font-weight: 600;
+  padding: 10px 0;
+  border: 1px solid var(--borde);
+  background: #fff;
+  color: var(--texto);
+  border-radius: 12px;
+  cursor: pointer;
+}
+.modo.activo { background: var(--rosa); color: #fff; border-color: var(--rosa); }
+.modo.activo[data-modo="quitar"] { background: var(--rojo); border-color: var(--rojo); }
+
 /* Saldos */
 .saldos { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; margin-bottom: 16px; }
 .saldo {

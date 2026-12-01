@@ -1,4 +1,4 @@
-# Puntos (app de pareja)
+# Good Puppy (app de pareja)
 
 PWA con HTML/CSS/JS puro + Firebase (Auth + Firestore). Se publica en GitHub Pages.
 
@@ -18,6 +18,8 @@ PWA con HTML/CSS/JS puro + Firebase (Auth + Firestore). Se publica en GitHub Pag
 - Android (Chrome): menú ⋮ → "Instalar aplicación".
 
 ## Cómo funciona
-- Los puntos no se guardan como un número: cada "dar puntos" o "canje" es un movimiento en la colección `movimientos`, y el saldo se calcula sumando. Así no hay errores si los dos usáis la app a la vez.
+- Los puntos no se guardan como un número: cada "dar", "quitar" o "canje" es un movimiento en la colección `movimientos`, y el saldo se calcula sumando. Así no hay errores si los dos usáis la app a la vez.
 - Colecciones: `users`, `movimientos`, `recompensas` (se crean solas al usarlas).
 - Cada uno crea las recompensas que ofrece al otro; el otro las canjea con sus puntos.
+- Se pueden dar y quitar puntos a la pareja (el saldo no baja de 0).
+- Avisos: cada uno guarda en la app (Inicio → Avisos de Discord) la URL del webhook de su canal; al dar o quitar puntos o canjear, el móvil de quien actúa envía el aviso al canal del otro.

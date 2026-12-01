@@ -43,10 +43,11 @@ function fechaCorta(ms) {
 /* ---------- Estado ---------- */
 let me = null;          // usuario autenticado
 let users = {};         // { uid: { nombre, email } }
-let movs = [];          // movimientos (dar / canje)
+let movs = [];          // movimientos (dar / quitar / canje)
 let recs = [];          // recompensas
 let unsubs = [];
 let tabActual = "inicio";
+let modo = "dar";       // "dar" o "quitar"
 
 const nombreDe = (uid) => users[uid]?.nombre || "Alguien";
 const parejaId = () => Object.keys(users).find((id) => id !== me?.uid) || null;
@@ -56,6 +57,7 @@ function saldo(uid) {
   for (const m of movs) {
     if (m.tipo === "dar" && m.para === uid) total += m.puntos;
     if (m.tipo === "canje" && m.de === uid) total -= m.puntos;
+    if (m.tipo === "quitar" && m.para === uid) total -= m.puntos;
   }
   return total;
 }
@@ -155,6 +157,14 @@ $("#dar-cantidad").addEventListener("input", () => {
   document.querySelectorAll(".chip").forEach((c) => c.classList.toggle("activo", c.dataset.cant === v));
 });
 
+document.querySelectorAll(".modo").forEach((btn) => {
+  btn.addEventListener("click", () => {
+    modo = btn.dataset.modo;
+    document.querySelectorAll(".modo").forEach((b) => b.classList.toggle("activo", b === btn));
+    render();
+  });
+});
+
 $("#form-dar").addEventListener("submit", (e) => {
   e.preventDefault();
   const pid = parejaId();
@@ -163,14 +173,23 @@ $("#form-dar").addEventListener("submit", (e) => {
   const puntos = parseInt($("#dar-cantidad").value, 10);
   if (!(puntos >= 1 && puntos <= 1000)) return toast("Pon una cantidad entre 1 y 1000.");
 
+  if (modo === "quitar" && saldo(pid) < puntos) {
+    return toast(`${nombreDe(pid)} solo tiene ${saldo(pid)} puntos.`);
+  }
+
   const motivo = $("#dar-motivo").value.trim().slice(0, 120);
   addDoc(collection(db, "movimientos"), {
-    tipo: "dar", de: me.uid, para: pid, puntos, motivo, fecha: serverTimestamp()
+    tipo: modo, de: me.uid, para: pid, puntos, motivo, fecha: serverTimestamp()
   }).catch(fallo);
 
   $("#dar-motivo").value = "";
-  toast(`+${puntos} para ${nombreDe(pid)} 💗`);
-  avisar(pid, `💗 ${nombreDe(me.uid)} te ha dado **+${puntos}** puntos${motivo ? ` — ${motivo}` : ""}`);
+  if (modo === "dar") {
+    toast(`+${puntos} para ${nombreDe(pid)} 💗`);
+    avisar(pid, `💗 ${nombreDe(me.uid)} te ha dado **+${puntos}** puntos${motivo ? ` — ${motivo}` : ""}`);
+  } else {
+    toast(`−${puntos} a ${nombreDe(pid)} 💔`);
+    avisar(pid, `💔 ${nombreDe(me.uid)} te ha quitado **−${puntos}** puntos${motivo ? ` — ${motivo}` : ""}`);
+  }
 });
 
 /* ---------- Recompensas ---------- */
@@ -285,7 +304,8 @@ function render() {
   $("#saldos").innerHTML = saldosHtml;
   $("#saldos").style.gridTemplateColumns = pid ? "1fr 1fr" : "1fr";
   $("#aviso-pareja").classList.toggle("oculto", !!pid);
-  $("#titulo-dar").textContent = `Dar puntos a ${nombrePareja}`;
+  $("#titulo-dar").textContent = `${modo === "dar" ? "Dar puntos a" : "Quitar puntos a"} ${nombrePareja}`;
+  $("#btn-dar").textContent = modo === "dar" ? "Dar puntos" : "Quitar puntos";
   $("#btn-dar").disabled = !pid;
 
   // Recompensas para canjear (las que mi pareja ha creado para mí)
@@ -332,6 +352,18 @@ function render() {
               <div class="detalle">${fechaCorta(m.ms)}${motivo}</div>
             </div>
             <div class="cantidad mas">+${m.puntos}</div>
+          </div>`;
+        }
+        if (m.tipo === "quitar") {
+          const motivo = m.motivo ? ` · ${esc(m.motivo)}` : "";
+          return `
+          <div class="item">
+            <div class="icono">💔</div>
+            <div class="texto">
+              <div class="titulo">${esc(nombreDe(m.de))} → ${esc(nombreDe(m.para))}</div>
+              <div class="detalle">${fechaCorta(m.ms)}${motivo}</div>
+            </div>
+            <div class="cantidad menos">−${m.puntos}</div>
           </div>`;
         }
         return `
