@@ -11,6 +11,10 @@
   <link rel="manifest" href="manifest.json">
   <link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
   <link rel="icon" type="image/png" href="icons/icon-192.png">
+  <script>
+    // Aplica el tema guardado antes de pintar, para evitar un parpadeo
+    try { var t = localStorage.getItem("tema"); if (t) document.documentElement.dataset.tema = t; } catch (e) {}
+  </script>
   <link rel="stylesheet" href="style.css">
   <title>Good Puppy</title>
 </head>
@@ -66,12 +70,18 @@
         <div class="tarjeta ajustes">
           <button type="button" class="enlace" id="btn-nombre">Cambiar mi nombre</button>
           <button type="button" class="enlace" id="btn-webhook">Avisos de Discord</button>
+          <button type="button" class="enlace" id="btn-tema">Tema: automático</button>
           <button type="button" class="enlace" id="btn-salir">Cerrar sesión</button>
         </div>
       </section>
 
       <!-- RECOMPENSAS -->
       <section id="vista-recompensas" class="vista oculto">
+        <div id="seccion-vales" class="oculto">
+          <h2 class="subtitulo">Mis vales 🎟️</h2>
+          <div id="lista-vales" class="lista"></div>
+        </div>
+
         <h2 class="subtitulo">Para canjear</h2>
         <div id="lista-canje" class="lista"></div>
 
@@ -79,10 +89,11 @@
         <div id="lista-ofrecidas" class="lista"></div>
 
         <form id="form-rec" class="tarjeta formulario">
-          <h2>Nueva recompensa</h2>
+          <h2 id="titulo-form-rec">Nueva recompensa</h2>
           <input id="rec-nombre" type="text" maxlength="80" placeholder="Ej.: Comision de dibujo" required>
           <input id="rec-coste" type="number" min="1" max="10000" step="1" inputmode="numeric" placeholder="Coste en puntos" required>
-          <button type="submit" class="boton">Añadir recompensa</button>
+          <button type="submit" id="btn-rec" class="boton">Añadir recompensa</button>
+          <button type="button" id="btn-cancelar-rec" class="boton neutro oculto">Cancelar edición</button>
         </form>
       </section>
 

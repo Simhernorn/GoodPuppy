@@ -19,7 +19,8 @@ PWA con HTML/CSS/JS puro + Firebase (Auth + Firestore). Se publica en GitHub Pag
 
 ## Cómo funciona
 - Los puntos no se guardan como un número: cada "dar", "quitar" o "canje" es un movimiento en la colección `movimientos`, y el saldo se calcula sumando. Así no hay errores si los dos usáis la app a la vez.
-- Colecciones: `users`, `movimientos`, `recompensas` (se crean solas al usarlas).
+- Colecciones: `users`, `movimientos`, `recompensas`, `vales` (se crean solas al usarlas).
 - Cada uno crea las recompensas que ofrece al otro; el otro las canjea con sus puntos.
 - Se pueden dar y quitar puntos a la pareja (el saldo no baja de 0).
+- Las recompensas que ofreces se pueden editar (nombre y coste) y puedes darle a tu pareja "vales" de una recompensa concreta: cada vale permite canjear esa recompensa una vez, gratis (sección "Mis vales" en Recompensas).
 - Avisos: cada uno guarda en la app (Inicio → Avisos de Discord) la URL del webhook de su canal; al dar o quitar puntos o canjear, el móvil de quien actúa envía el aviso al canal del otro.

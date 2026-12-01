@@ -3,7 +3,7 @@ import {
   getAuth, onAuthStateChanged, signInWithEmailAndPassword, signOut
 } from "https://www.gstatic.com/firebasejs/10.14.1/firebase-auth.js";
 import {
-  getFirestore, collection, doc, getDoc, setDoc, addDoc, deleteDoc,
+  getFirestore, collection, doc, getDoc, setDoc, addDoc, deleteDoc, updateDoc, writeBatch,
   onSnapshot, serverTimestamp
 } from "https://www.gstatic.com/firebasejs/10.14.1/firebase-firestore.js";
 import { firebaseConfig } from "./firebase-config.js";
@@ -45,6 +45,8 @@ let me = null;          // usuario autenticado
 let users = {};         // { uid: { nombre, email } }
 let movs = [];          // movimientos (dar / quitar / canje)
 let recs = [];          // recompensas
+let vales = [];         // vales (un documento por vale)
+let editandoId = null;  // recompensa que se está editando
 let unsubs = [];
 let tabActual = "inicio";
 let modo = "dar";       // "dar" o "quitar"
@@ -89,7 +91,7 @@ onAuthStateChanged(auth, async (user) => {
   unsubs = [];
 
   if (!user) {
-    me = null; users = {}; movs = []; recs = [];
+    me = null; users = {}; movs = []; recs = []; vales = [];
     mostrarPantalla("login");
     return;
   }
@@ -125,6 +127,11 @@ onAuthStateChanged(auth, async (user) => {
 
   unsubs.push(onSnapshot(collection(db, "recompensas"), (s) => {
     recs = s.docs.map((d) => ({ id: d.id, ...d.data() }));
+    render();
+  }, fallo));
+
+  unsubs.push(onSnapshot(collection(db, "vales"), (s) => {
+    vales = s.docs.map((d) => ({ id: d.id, ...d.data() }));
     render();
   }, fallo));
 });
@@ -193,6 +200,17 @@ $("#form-dar").addEventListener("submit", (e) => {
 });
 
 /* ---------- Recompensas ---------- */
+function salirDeEdicion() {
+  editandoId = null;
+  $("#rec-nombre").value = "";
+  $("#rec-coste").value = "";
+  $("#titulo-form-rec").textContent = "Nueva recompensa";
+  $("#btn-rec").textContent = "Añadir recompensa";
+  $("#btn-cancelar-rec").classList.add("oculto");
+}
+
+$("#btn-cancelar-rec").addEventListener("click", salirDeEdicion);
+
 $("#form-rec").addEventListener("submit", (e) => {
   e.preventDefault();
   const pid = parejaId();
@@ -201,6 +219,13 @@ $("#form-rec").addEventListener("submit", (e) => {
   const nombre = $("#rec-nombre").value.trim().slice(0, 80);
   const coste = parseInt($("#rec-coste").value, 10);
   if (!nombre || !(coste >= 1 && coste <= 10000)) return toast("Revisa el nombre y el coste.");
+
+  if (editandoId) {
+    updateDoc(doc(db, "recompensas", editandoId), { nombre, coste }).catch(fallo);
+    salirDeEdicion();
+    toast("Recompensa actualizada ✏️");
+    return;
+  }
 
   addDoc(collection(db, "recompensas"), {
     nombre, coste, creadaPor: me.uid, paraUid: pid, fecha: serverTimestamp()
@@ -230,8 +255,68 @@ document.addEventListener("click", (e) => {
   }
 
   if (btn.dataset.accion === "borrar") {
-    if (!confirm("¿Borrar esta recompensa?")) return;
+    const pendientes = vales.filter((v) => v.recompensaId === id).length;
+    const aviso = pendientes
+      ? `Hay ${pendientes} vale(s) de esta recompensa que seguirán siendo válidos. ¿Borrarla igualmente?`
+      : "¿Borrar esta recompensa?";
+    if (!confirm(aviso)) return;
+    if (editandoId === id) salirDeEdicion();
     deleteDoc(doc(db, "recompensas", id)).catch(fallo);
+  }
+
+  if (btn.dataset.accion === "editar") {
+    const r = recs.find((x) => x.id === id);
+    if (!r) return;
+    editandoId = id;
+    $("#rec-nombre").value = r.nombre;
+    $("#rec-coste").value = r.coste;
+    $("#titulo-form-rec").textContent = "Editar recompensa";
+    $("#btn-rec").textContent = "Guardar cambios";
+    $("#btn-cancelar-rec").classList.remove("oculto");
+    $("#form-rec").scrollIntoView({ behavior: "smooth", block: "center" });
+    $("#rec-nombre").focus();
+  }
+
+  if (btn.dataset.accion === "dar-vale") {
+    const r = recs.find((x) => x.id === id);
+    const pid = parejaId();
+    if (!r || !pid) return;
+    const entrada = prompt(`¿Cuántos vales de "${r.nombre}" quieres dar a ${nombreDe(pid)}?`, "1");
+    if (entrada === null) return;
+    const n = parseInt(entrada, 10);
+    if (!(n >= 1 && n <= 10)) return toast("Pon un número entre 1 y 10.");
+
+    const batch = writeBatch(db);
+    for (let i = 0; i < n; i++) {
+      batch.set(doc(collection(db, "vales")), {
+        recompensaId: r.id, nombre: r.nombre, de: me.uid, para: pid, fecha: serverTimestamp()
+      });
+    }
+    batch.set(doc(collection(db, "movimientos")), {
+      tipo: "vale", de: me.uid, para: pid, cantidad: n, motivo: r.nombre, fecha: serverTimestamp()
+    });
+    batch.commit().catch(fallo);
+
+    const plural = n > 1 ? "s" : "";
+    toast(`🎟️ ${n} vale${plural} para ${nombreDe(pid)}`);
+    avisar(pid, `🎟️ ${nombreDe(me.uid)} te ha dado **${n} vale${plural}** de **${r.nombre}**`);
+  }
+
+  if (btn.dataset.accion === "usar-vale") {
+    const v = vales.find((x) => x.id === id);
+    if (!v) return;
+    const nombre = recs.find((r) => r.id === v.recompensaId)?.nombre ?? v.nombre;
+    if (!confirm(`¿Usar un vale de "${nombre}"?`)) return;
+
+    const batch = writeBatch(db);
+    batch.delete(doc(db, "vales", v.id));
+    batch.set(doc(collection(db, "movimientos")), {
+      tipo: "vale_canje", de: me.uid, motivo: nombre, fecha: serverTimestamp()
+    });
+    batch.commit().catch(fallo);
+
+    toast("¡Vale usado! 🎉");
+    avisar(v.de, `🎟️ ${nombreDe(me.uid)} ha usado un vale de **${nombre}**`);
   }
 });
 
@@ -280,6 +365,37 @@ $("#btn-webhook").addEventListener("click", () => {
     .catch(fallo);
 });
 
+/* ---------- Tema (claro / oscuro) ---------- */
+const mediaOscuro = window.matchMedia("(prefers-color-scheme: dark)");
+const nombresTema = { auto: "automático", claro: "claro", oscuro: "oscuro" };
+
+function temaGuardado() {
+  try { return localStorage.getItem("tema") || "auto"; } catch (e) { return "auto"; }
+}
+
+function aplicarTema() {
+  const tema = temaGuardado();
+  if (tema === "auto") delete document.documentElement.dataset.tema;
+  else document.documentElement.dataset.tema = tema;
+
+  const oscuro = tema === "oscuro" || (tema === "auto" && mediaOscuro.matches);
+  document.querySelector('meta[name="theme-color"]').setAttribute("content", oscuro ? "#17121a" : "#e8476a");
+  $("#btn-tema").textContent = `Tema: ${nombresTema[tema]}`;
+}
+
+$("#btn-tema").addEventListener("click", () => {
+  const orden = ["auto", "claro", "oscuro"];
+  const siguiente = orden[(orden.indexOf(temaGuardado()) + 1) % orden.length];
+  try {
+    if (siguiente === "auto") localStorage.removeItem("tema");
+    else localStorage.setItem("tema", siguiente);
+  } catch (e) {}
+  aplicarTema();
+});
+
+mediaOscuro.addEventListener("change", aplicarTema);
+aplicarTema();
+
 /* ---------- Dibujado ---------- */
 function render() {
   if (!me) return;
@@ -308,6 +424,27 @@ function render() {
   $("#btn-dar").textContent = modo === "dar" ? "Dar puntos" : "Quitar puntos";
   $("#btn-dar").disabled = !pid;
 
+  // Vales que tengo (agrupados por recompensa)
+  const grupos = {};
+  for (const v of vales.filter((x) => x.para === me.uid)) {
+    (grupos[v.recompensaId] = grupos[v.recompensaId] || []).push(v);
+  }
+  const filasVales = Object.entries(grupos).map(([recId, lista]) => {
+    const nombre = recs.find((r) => r.id === recId)?.nombre ?? lista[0].nombre;
+    return `
+      <div class="item">
+        <div class="icono">🎟️</div>
+        <div class="texto">
+          <div class="titulo">${esc(nombre)}</div>
+          <div class="detalle">Gratis · de ${esc(nombreDe(lista[0].de))}</div>
+        </div>
+        <div class="coste">×${lista.length}</div>
+        <button class="boton chico" data-accion="usar-vale" data-id="${lista[0].id}">Usar</button>
+      </div>`;
+  });
+  $("#seccion-vales").classList.toggle("oculto", filasVales.length === 0);
+  $("#lista-vales").innerHTML = filasVales.join("");
+
   // Recompensas para canjear (las que mi pareja ha creado para mí)
   const misPuntos = saldo(me.uid);
   const paraMi = recs.filter((r) => r.paraUid === me.uid).sort((a, b) => a.coste - b.coste);
@@ -329,12 +466,18 @@ function render() {
   const ofrecidas = recs.filter((r) => r.creadaPor === me.uid).sort((a, b) => a.coste - b.coste);
   $("#lista-ofrecidas").innerHTML = ofrecidas.length
     ? ofrecidas.map((r) => `
-      <div class="item">
-        <div class="texto">
-          <div class="titulo">${esc(r.nombre)}</div>
+      <div class="item col">
+        <div class="fila">
+          <div class="texto">
+            <div class="titulo">${esc(r.nombre)}</div>
+          </div>
+          <div class="coste">${r.coste}</div>
         </div>
-        <div class="coste">${r.coste}</div>
-        <button class="boton chico peligro" data-accion="borrar" data-id="${r.id}">Borrar</button>
+        <div class="botones">
+          <button class="boton chico" data-accion="dar-vale" data-id="${r.id}">🎟️ Dar vale</button>
+          <button class="boton chico neutro" data-accion="editar" data-id="${r.id}">Editar</button>
+          <button class="boton chico peligro" data-accion="borrar" data-id="${r.id}">Borrar</button>
+        </div>
       </div>`).join("")
     : `<div class="vacio">Aún no has creado ninguna.</div>`;
 
@@ -364,6 +507,28 @@ function render() {
               <div class="detalle">${fechaCorta(m.ms)}${motivo}</div>
             </div>
             <div class="cantidad menos">−${m.puntos}</div>
+          </div>`;
+        }
+        if (m.tipo === "vale") {
+          return `
+          <div class="item">
+            <div class="icono">🎟️</div>
+            <div class="texto">
+              <div class="titulo">${esc(nombreDe(m.de))} → ${esc(nombreDe(m.para))}</div>
+              <div class="detalle">${fechaCorta(m.ms)} · Vale de «${esc(m.motivo)}»</div>
+            </div>
+            <div class="cantidad mas">×${m.cantidad || 1}</div>
+          </div>`;
+        }
+        if (m.tipo === "vale_canje") {
+          return `
+          <div class="item">
+            <div class="icono">🎟️</div>
+            <div class="texto">
+              <div class="titulo">${esc(nombreDe(m.de))} usó un vale de «${esc(m.motivo)}»</div>
+              <div class="detalle">${fechaCorta(m.ms)}</div>
+            </div>
+            <div class="cantidad">gratis</div>
           </div>`;
         }
         return `
