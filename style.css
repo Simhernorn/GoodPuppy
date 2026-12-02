@@ -111,7 +111,7 @@ main {
   border-top: 1px solid var(--borde);
   padding-bottom: env(safe-area-inset-bottom);
 }
-.tab {
+.tab, .menu-btn {
   flex: 1;
   border: 0;
   background: none;
@@ -125,8 +125,44 @@ main {
   gap: 2px;
   cursor: pointer;
 }
-.tab span { font-size: 22px; }
-.tab.activo { color: var(--rosa); font-weight: 600; }
+.tab span, .menu-btn span { font-size: 22px; }
+.tab.activo, .menu-btn.activo { color: var(--rosa); font-weight: 600; }
+
+/* Menú desplegable (hamburguesa) */
+.menu-fondo {
+  position: fixed;
+  inset: 0;
+  z-index: 8;
+  background: rgba(0, 0, 0, .25);
+}
+.menu {
+  position: fixed;
+  left: 50%;
+  bottom: calc(72px + env(safe-area-inset-bottom));
+  transform: translateX(-50%);
+  z-index: 9;
+  width: min(280px, 90vw);
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 8px;
+  background: var(--tarjeta);
+  border: 1px solid var(--borde);
+  border-radius: var(--radio);
+  box-shadow: 0 8px 24px rgba(0, 0, 0, .2);
+}
+.menu .menu-item {
+  flex: none;
+  flex-direction: row;
+  justify-content: flex-start;
+  gap: 12px;
+  padding: 12px 14px;
+  border-radius: 12px;
+  font-size: 16px;
+  color: var(--texto);
+}
+.menu .menu-item span { font-size: 22px; }
+.menu .menu-item.activo { background: var(--rosa-suave); color: var(--rosa); }
 
 /* Tarjetas y formularios */
 .tarjeta {

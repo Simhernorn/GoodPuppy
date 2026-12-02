@@ -108,14 +108,45 @@
       </section>
     </main>
 
+    <!-- Menú desplegable (hamburguesa): aquí van el resto de secciones.
+         Cada sección nueva = un botón .tab con su data-tab, igual que Historial. -->
+    <div id="menu-fondo" class="menu-fondo oculto"></div>
+    <div id="menu" class="menu oculto">
+      <button type="button" class="tab menu-item" data-tab="historial"><span>🕑</span>Historial</button>
+    </div>
+
     <nav class="barra">
       <button type="button" class="tab activo" data-tab="inicio"><span>🏠</span>Inicio</button>
+      <button type="button" class="menu-btn" id="btn-menu" aria-haspopup="true"><span>☰</span>Menú</button>
       <button type="button" class="tab" data-tab="recompensas"><span>🎁</span>Recompensas</button>
-      <button type="button" class="tab" data-tab="historial"><span>🕑</span>Historial</button>
     </nav>
   </div>
 
   <div id="toast" class="toast"></div>
+
+  <!-- Abrir / cerrar el menú (la navegación entre vistas sigue en app.js) -->
+  <script>
+    (function () {
+      var btn = document.getElementById("btn-menu");
+      var menu = document.getElementById("menu");
+      var fondo = document.getElementById("menu-fondo");
+      function abrir(si) {
+        menu.classList.toggle("oculto", !si);
+        fondo.classList.toggle("oculto", !si);
+      }
+      btn.addEventListener("click", function () { abrir(menu.classList.contains("oculto")); });
+      fondo.addEventListener("click", function () { abrir(false); });
+      document.querySelectorAll(".tab").forEach(function (t) {
+        t.addEventListener("click", function () {
+          abrir(false);
+          // app.js marca la pestaña activa justo después; esperamos y resaltamos el botón Menú
+          setTimeout(function () {
+            btn.classList.toggle("activo", !!document.querySelector(".menu .tab.activo"));
+          }, 0);
+        });
+      });
+    })();
+  </script>
 
   <script type="module" src="app.js"></script>
 </body>
