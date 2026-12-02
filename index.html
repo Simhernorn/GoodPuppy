@@ -106,12 +106,26 @@
       <section id="vista-historial" class="vista oculto">
         <div id="lista-hist" class="lista"></div>
       </section>
+
+      <!-- RACHAS -->
+      <section id="vista-rachas" class="vista oculto">
+        <div id="rachas-saldos" class="saldos"></div>
+        <div id="lista-rachas" class="lista"></div>
+        <p class="aviso">
+          🔥 Cada día que recibes puntos suma 1 a tu racha. Los días sin puntos no suman, pero tampoco la rompen.
+          Si tu pareja te quita puntos, la racha vuelve a 0 (y a 1 si ese mismo día te da puntos después).
+          Canjear puntos o usar un vale no la rompe.<br><br>
+          Bonus: +10% por cada 10 días de racha, hasta un máximo del 50% (a los 50 días). Se calcula sobre los puntos que
+          recibes ese día (no sobre los que te quitan) y se suma a tu saldo al terminar el día.
+        </p>
+      </section>
     </main>
 
     <!-- Menú desplegable (hamburguesa): aquí van el resto de secciones.
          Cada sección nueva = un botón .tab con su data-tab, igual que Historial. -->
     <div id="menu-fondo" class="menu-fondo oculto"></div>
     <div id="menu" class="menu oculto">
+      <button type="button" class="tab menu-item" data-tab="rachas"><span>🔥</span>Rachas</button>
       <button type="button" class="tab menu-item" data-tab="historial"><span>🕑</span>Historial</button>
     </div>
 

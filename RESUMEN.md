@@ -29,7 +29,7 @@ App móvil para dos personas (pareja): cada uno puede darle puntos al otro por d
      }
    }
    ```
-   Los UID se copian de la tabla de Authentication → Usuarios. La regla comodín cubre todas las colecciones, incluidas las que se añadan en el futuro (como `canjes`), así que no hay que tocar las reglas.
+   Los UID se copian de la tabla de Authentication → Usuarios. La regla comodín cubre todas las colecciones, incluidas las que se añadan en el futuro (como `canjes` y `config`), así que no hay que tocar las reglas.
 6. **Sobre `firebase-config.js` público:** la `apiKey` de Firebase para web no es un secreto (solo identifica el proyecto), así que puede estar en el repositorio. Lo que protege los datos son las reglas y la autenticación. Lo que **nunca** debe subirse son archivos de cuenta de servicio (`.json` con `private_key`), `.env` con claves o tokens.
 7. **Mejoras opcionales de seguridad:** restringir la API key al dominio de GitHub Pages en Google Cloud Console (restricciones de aplicación → referentes HTTP) y, si la consola lo permite, desactivar el registro de cuentas nuevas.
 
@@ -39,13 +39,15 @@ Los puntos **no se guardan como un número**: cada acción es un documento y el 
 | Colección | Contenido |
 |---|---|
 | `users` | Un documento por persona: `nombre`, `email` y `webhook` (URL de Discord donde recibe los avisos). |
-| `movimientos` | Historial. Campo `tipo`: `dar` (suma al otro), `quitar` (resta al otro), `canje` (resta a quien canjea), `vale` (se entrega un vale) y `vale_canje` (se usa un vale). Los dos últimos no afectan al saldo. Los `canje` y `vale_canje` **solo se crean cuando el canje se marca como cumplido**. |
+| `movimientos` | Historial. Campo `tipo`: `dar` (suma al otro), `quitar` (resta al otro), `canje` (resta a quien canjea), `vale` (se entrega un vale), `vale_canje` (se usa un vale) y `bonus` (suma a quien tiene racha). `vale` y `vale_canje` no afectan al saldo. Los `canje` y `vale_canje` **solo se crean cuando el canje se marca como cumplido**. Los `bonus` tienen un id fijo `bonus_<uid>_<día>` (guardan `porcentaje`, `racha` y `dia`) para que nunca se creen dos veces. |
 | `recompensas` | `nombre`, `coste`, `creadaPor` y `paraUid`. Cada uno crea las recompensas que ofrece al otro. |
 | `vales` | Un documento por vale: `recompensaId`, `nombre`, `de`, `para`. Al marcar como cumplido un canje con vale se borra su documento. |
 | `canjes` | Un documento por canje: `recompensaId`, `nombre`, `coste`, `metodo` (`puntos` o `vale`), `valeId` (solo si es con vale), `de` (quien canjea), `para` (quien ofrece), `estado` (`pendiente`, `cumplido` o `cancelado`), `fecha` y `resuelta`. Se guardan en la base de datos, así que no se pierden si cambias de móvil. |
+| `config` | Documento `rachas` con `inicio` (día AAAA-MM-DD desde el que cuentan las rachas). Lo crea la app sola la primera vez. |
 
 ## 4. Funcionalidades implementadas
 - **Login** con email y contraseña (solo vuestras dos cuentas).
+- **Barra inferior:** Inicio (izquierda), menú ☰ (centro) y Recompensas (derecha). El menú ☰ contiene el resto de secciones: **Rachas** e **Historial**. Para añadir una sección nueva: botón `.tab` con su `data-tab` en `#menu` de `index.html`, su `<section id="vista-…">` y su título en `titulos` de `app.js`.
 - **Inicio:** saldo de cada uno y formulario para **dar o quitar puntos** (selector Dar/Quitar, botones rápidos +1/+5/+10/+20, cantidad libre y motivo). Quitar no deja el saldo por debajo de 0.
 - **Recompensas:**
   - Cada uno crea las que ofrece al otro y el otro las **canjea con sus puntos**.
@@ -59,17 +61,24 @@ Los puntos **no se guardan como un número**: cada acción es un documento y el 
   - Quien ofrece ve el botón **"Cumplida ✅"**. Quien canjea ve el botón **"Cancelar"** (solo él, por si se canjeó por error). Al cancelar no cambia ningún punto ni vale y se puede volver a canjear.
   - Cumplir y cancelar usan una transacción de Firestore, así que si los dos pulsan a la vez solo vale el primero y nunca se descuenta dos veces.
   - Si al cumplir un canje de puntos quien canjeó ya no tiene suficientes (porque se los han quitado), la app avisa y no deja cumplirlo; puede cancelarse.
-- **Historial** de todo lo que ha pasado: puntos dados, quitados, canjes cumplidos y vales.
-- **Avisos por Discord:** cada uno tiene un canal con su propio webhook, pegado en Inicio → "Avisos de Discord" (se guarda en `users`). Se envía aviso cuando alguien da o quita puntos, da un vale, **canjea una recompensa (queda pendiente), la marca como cumplida o cancela el canje** (en este último caso llega a los dos). Se usa `mode: "no-cors"` porque Discord no devuelve cabeceras CORS: el mensaje llega, pero la app no recibe confirmación. Si el móvil de quien actúa no tiene internet, los datos se sincronizan después pero el aviso se pierde.
+- **Rachas** (sección "Rachas" del menú ☰; cada uno ve la suya y la del otro):
+  - Cada **día que recibes puntos** (`dar`) suma 1 a la racha. Los días sin puntos no suman, pero **no la rompen**.
+  - **Solo se rompe si el otro te quita puntos**: la racha pasa a 0, y a 1 si ese mismo día te da puntos después. **Canjear puntos o usar un vale no la rompe.**
+  - **Bonus:** +10% por cada 10 días de racha, máximo 50% (a los 50 días). Es un porcentaje de los puntos que **recibes ese día** (no cuentan los que te quitan), según la racha que tengas al terminar el día. Se redondea al entero más cercano y se suma al saldo como un movimiento `bonus` (aparece en el Historial).
+  - La sección muestra, por persona: días de racha, bonus actual, si hoy ya cuenta, cuántos días faltan para el siguiente nivel y el bonus previsto de hoy.
+  - **Dónde se guarda:** la racha no es un número suelto, se calcula siempre a partir de los movimientos guardados en Firestore (desde el día `config/rachas.inicio`), así que es igual en cualquier móvil y no se puede desincronizar. Los días se cuentan en hora de España (`Europe/Madrid`).
+  - **Aviso por Discord** cuando se rompe una racha (a los dos), solo si la persona tenía racha.
+- **Historial** de todo lo que ha pasado: puntos dados, quitados, canjes cumplidos, vales y bonus de racha.
+- **Avisos por Discord:** cada uno tiene un canal con su propio webhook, pegado en Inicio → "Avisos de Discord" (se guarda en `users`). Se envía aviso cuando alguien da o quita puntos, da un vale, canjea una recompensa (queda pendiente), la marca como cumplida, cancela el canje (a los dos) o rompe una racha (a los dos). Se usa `mode: "no-cors"` porque Discord no devuelve cabeceras CORS: el mensaje llega, pero la app no recibe confirmación. Si el móvil de quien actúa no tiene internet, los datos se sincronizan después pero el aviso se pierde.
 - **Tema claro / oscuro / automático** (sigue al sistema por defecto), guardado por dispositivo.
 - **PWA instalable:** `manifest.json`, iconos y un service worker "primero red" (siempre intenta cargar la versión nueva y usa la copia guardada si no hay conexión).
 
 ## 5. Archivos del proyecto
 | Archivo | Para qué sirve |
 |---|---|
-| `index.html` | Estructura de las pantallas. |
+| `index.html` | Estructura de las pantallas y menú ☰. |
 | `style.css` | Estilos y colores de los dos temas. |
-| `app.js` | Toda la lógica (login, Firestore, vales, canjes pendientes, avisos, tema). |
+| `app.js` | Toda la lógica (login, Firestore, vales, canjes pendientes, rachas y bonus, avisos, tema). |
 | `firebase-config.js` | Configuración de tu proyecto de Firebase. |
 | `manifest.json` | Nombre e iconos de la PWA. |
 | `sw.js` | Service worker. |
@@ -85,13 +94,15 @@ Los puntos **no se guardan como un número**: cada acción es un documento y el 
 - **Si la web no refleja un cambio:** comprobar que el despliegue terminó (pestaña Actions), probar en ventana de incógnito y, si hace falta, limpiar los datos del sitio.
 
 ## 7. Empezar de cero (borrar datos de prueba)
-En la consola de Firebase → Firestore Database → Datos, eliminar la colección `movimientos` pone los saldos a 0 y vacía el historial. Si también se quieren quitar los vales, las recompensas y los canjes, hay que eliminar `vales`, `recompensas` y `canjes`. **No** hay que borrar `users`, porque contiene los nombres y los webhooks de Discord.
+En la consola de Firebase → Firestore Database → Datos, eliminar la colección `movimientos` pone los saldos y las rachas a 0 y vacía el historial. Si también se quieren quitar los vales, las recompensas y los canjes, hay que eliminar `vales`, `recompensas` y `canjes`. Para que las rachas empiecen otra vez desde hoy, eliminar también el documento `config/rachas` (se vuelve a crear solo). **No** hay que borrar `users`, porque contiene los nombres y los webhooks de Discord.
 
 ## 8. Limitaciones conocidas
 - Entre vosotros hay confianza total: las reglas dejan que cualquiera de los dos edite cualquier dato.
 - Las notificaciones push reales y los recordatorios programados necesitarían un servidor (plan Blaze de Firebase, que pide tarjeta), por eso se optó por Discord.
-- Sin conexión, la app abre pero no sincroniza hasta que vuelva internet. Marcar como cumplido o cancelar un canje necesita conexión (usa una transacción).
+- **El bonus de racha no se suma exactamente a medianoche:** sin servidor, se apunta la primera vez que alguno de los dos abre la app (o la tiene abierta) después de que termine el día. El saldo queda igual, pero puede aparecer unas horas más tarde.
+- Sin conexión, la app abre pero no sincroniza hasta que vuelva internet. Marcar como cumplido o cancelar un canje, y apuntar un bonus, necesitan conexión (usan una transacción).
 - Los canjes cancelados se guardan en `canjes` con estado `cancelado`, pero de momento no aparecen en el Historial.
+- Las rachas solo cuentan desde el día en que se creó `config/rachas`; lo anterior no genera racha ni bonus.
 
 ## 9. Siguientes pasos
-Ver `TODO.md`. Las ideas con más prioridad son poder deshacer movimientos y los motivos rápidos (el canje con estado "pendiente / cumplido" ya está hecho).
+Ver `TODO.md`. Las ideas con más prioridad son poder deshacer movimientos y los motivos rápidos (el canje con estado "pendiente / cumplido" y las rachas ya están hechos).

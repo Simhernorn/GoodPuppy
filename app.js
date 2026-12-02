@@ -43,10 +43,12 @@ function fechaCorta(ms) {
 /* ---------- Estado ---------- */
 let me = null;          // usuario autenticado
 let users = {};         // { uid: { nombre, email } }
-let movs = [];          // movimientos (dar / quitar / canje / vale / vale_canje)
+let movs = [];          // movimientos (dar / quitar / canje / vale / vale_canje / bonus)
 let recs = [];          // recompensas
 let vales = [];         // vales (un documento por vale)
 let canjes = [];        // canjes (pendiente / cumplido / cancelado)
+let rachasInicio = null; // día (AAAA-MM-DD) desde el que cuentan las rachas (config/rachas)
+let listoMovs = false;  // ya se han cargado los movimientos de la base de datos
 let editandoId = null;  // recompensa que se está editando
 let unsubs = [];
 let tabActual = "inicio";
@@ -59,6 +61,7 @@ function saldo(uid) {
   let total = 0;
   for (const m of movs) {
     if (m.tipo === "dar" && m.para === uid) total += m.puntos;
+    if (m.tipo === "bonus" && m.para === uid) total += m.puntos;
     if (m.tipo === "canje" && m.de === uid) total -= m.puntos;
     if (m.tipo === "quitar" && m.para === uid) total -= m.puntos;
   }
@@ -81,6 +84,98 @@ function fallo(e) {
   toast("Error con la base de datos. Revisa las reglas de Firestore.");
 }
 
+/* ---------- Rachas ---------- */
+// Los días se cuentan en hora de España, así los dos móviles coinciden.
+const ZONA = "Europe/Madrid";
+const diaDe = (ms) => new Date(ms).toLocaleDateString("sv-SE", { timeZone: ZONA }); // AAAA-MM-DD
+// +10% por cada 10 días de racha, con un máximo del 50%
+const porcentajeBonus = (racha) => Math.min(50, Math.floor(racha / 10) * 10);
+
+// La racha se calcula recorriendo, en orden, lo que ha recibido esa persona:
+//  - "dar": si ese día todavía no contaba, la racha suma 1
+//  - "quitar": la racha vuelve a 0 (y si luego recibe puntos ese mismo día, vuelve a ser 1)
+//  - canjear puntos o usar un vale no cuenta: no rompe la racha
+// Solo se tienen en cuenta los movimientos desde rachasInicio.
+// Devuelve la racha actual, el último día contado y, por día, los puntos recibidos y la racha al terminar el día.
+function estadoRacha(uid) {
+  let racha = 0;
+  let ultimo = null;
+  const dias = {};
+  if (!rachasInicio) return { racha, ultimo, dias };
+
+  const eventos = movs
+    .filter((m) => (m.tipo === "dar" || m.tipo === "quitar") && m.para === uid)
+    .map((m) => ({ tipo: m.tipo, puntos: m.puntos, ms: m.ms, dia: diaDe(m.ms) }))
+    .filter((m) => m.dia >= rachasInicio)
+    .sort((a, b) => a.ms - b.ms);
+
+  for (const m of eventos) {
+    if (!dias[m.dia]) dias[m.dia] = { dar: 0, racha: 0 };
+    if (m.tipo === "dar") {
+      dias[m.dia].dar += m.puntos;
+      if (ultimo !== m.dia) { racha += 1; ultimo = m.dia; }
+    } else {
+      racha = 0;
+      ultimo = null;
+    }
+    dias[m.dia].racha = racha;
+  }
+  return { racha, ultimo, dias };
+}
+
+// Crea (una sola vez) el día de inicio de las rachas
+let creandoInicio = false;
+function crearInicioRachas() {
+  if (creandoInicio) return;
+  creandoInicio = true;
+  const ref = doc(db, "config", "rachas");
+  runTransaction(db, async (tx) => {
+    const s = await tx.get(ref);
+    if (!s.exists()) tx.set(ref, { inicio: diaDe(Date.now()) });
+  }).catch((e) => { console.error(e); creandoInicio = false; });
+}
+
+// Bonus de racha: al acabar el día se suma a tu saldo un porcentaje de los puntos que recibiste ese día
+// (según tu racha al terminar el día). Se guarda como un movimiento con id fijo
+// "bonus_<uid>_<día>", así aunque los dos móviles lo intenten a la vez solo se crea uno.
+// No hay servidor: se apunta la primera vez que alguno de los dos tiene la app abierta pasada la medianoche.
+const bonusEnCurso = new Set();
+function revisarBonus() {
+  if (!me || !listoMovs || !rachasInicio) return;
+  const hoy = diaDe(Date.now());
+
+  for (const uid of Object.keys(users)) {
+    const { dias } = estadoRacha(uid);
+    for (const [dia, d] of Object.entries(dias)) {
+      if (dia >= hoy || d.dar <= 0) continue; // solo días ya terminados con puntos recibidos
+      const porcentaje = porcentajeBonus(d.racha);
+      const puntos = Math.round((d.dar * porcentaje) / 100);
+      if (puntos <= 0) continue;
+
+      const id = `bonus_${uid}_${dia}`;
+      if (bonusEnCurso.has(id) || movs.some((m) => m.id === id)) continue;
+      bonusEnCurso.add(id);
+
+      const ref = doc(db, "movimientos", id);
+      runTransaction(db, async (tx) => {
+        const s = await tx.get(ref);
+        if (s.exists()) return;
+        tx.set(ref, {
+          tipo: "bonus", para: uid, puntos, porcentaje, racha: d.racha, dia,
+          motivo: `Bonus de racha (${porcentaje}%)`, fecha: serverTimestamp()
+        });
+      }).catch((e) => console.error(e)).finally(() => bonusEnCurso.delete(id));
+    }
+  }
+}
+
+// Al terminar el día (con la app abierta) se refresca la pantalla y se revisa el bonus
+setInterval(() => {
+  if (!me) return;
+  revisarBonus();
+  render();
+}, 60000);
+
 /* ---------- Autenticación ---------- */
 $("#form-login").addEventListener("submit", async (e) => {
   e.preventDefault();
@@ -101,6 +196,9 @@ $("#btn-salir").addEventListener("click", () => signOut(auth));
 onAuthStateChanged(auth, async (user) => {
   unsubs.forEach((u) => u());
   unsubs = [];
+  listoMovs = false;
+  rachasInicio = null;
+  creandoInicio = false;
 
   if (!user) {
     me = null; users = {}; movs = []; recs = []; vales = []; canjes = [];
@@ -127,6 +225,7 @@ onAuthStateChanged(auth, async (user) => {
     users = {};
     s.forEach((d) => (users[d.id] = d.data()));
     render();
+    revisarBonus();
   }, fallo));
 
   unsubs.push(onSnapshot(collection(db, "movimientos"), (s) => {
@@ -134,7 +233,19 @@ onAuthStateChanged(auth, async (user) => {
       const data = d.data({ serverTimestamps: "estimate" });
       return { id: d.id, ...data, ms: data.fecha?.toMillis?.() ?? Date.now() };
     });
+    listoMovs = true;
     render();
+    revisarBonus();
+  }, fallo));
+
+  unsubs.push(onSnapshot(doc(db, "config", "rachas"), (s) => {
+    if (s.exists()) {
+      rachasInicio = s.data().inicio || null;
+      render();
+      revisarBonus();
+    } else {
+      crearInicioRachas();
+    }
   }, fallo));
 
   unsubs.push(onSnapshot(collection(db, "recompensas"), (s) => {
@@ -157,7 +268,7 @@ onAuthStateChanged(auth, async (user) => {
 });
 
 /* ---------- Navegación ---------- */
-const titulos = { inicio: "Inicio", recompensas: "Recompensas", historial: "Historial" };
+const titulos = { inicio: "Inicio", recompensas: "Recompensas", historial: "Historial", rachas: "Rachas" };
 
 document.querySelectorAll(".tab").forEach((btn) => {
   btn.addEventListener("click", () => {
@@ -204,6 +315,9 @@ $("#form-dar").addEventListener("submit", (e) => {
     return toast(`${nombreDe(pid)} solo tiene ${saldo(pid)} puntos.`);
   }
 
+  // Racha que perdería la pareja si le quitan puntos (se mira antes de guardar el movimiento)
+  const rachaPerdida = modo === "quitar" ? estadoRacha(pid).racha : 0;
+
   const motivo = $("#dar-motivo").value.trim().slice(0, 120);
   addDoc(collection(db, "movimientos"), {
     tipo: modo, de: me.uid, para: pid, puntos, motivo, fecha: serverTimestamp()
@@ -216,6 +330,12 @@ $("#form-dar").addEventListener("submit", (e) => {
   } else {
     toast(`−${puntos} a ${nombreDe(pid)} 💔`);
     avisar(pid, `💔 ${nombreDe(me.uid)} te ha quitado **−${puntos}** puntos${motivo ? ` — ${motivo}` : ""}`);
+    if (rachaPerdida > 0) {
+      const dias = `${rachaPerdida} día${rachaPerdida > 1 ? "s" : ""}`;
+      const texto = `🔥💔 Se ha roto la racha de **${nombreDe(pid)}** (${dias}) porque ${nombreDe(me.uid)} le ha quitado puntos`;
+      avisar(pid, texto);
+      avisar(me.uid, texto);
+    }
   }
 });
 
@@ -483,6 +603,48 @@ mediaOscuro.addEventListener("change", aplicarTema);
 aplicarTema();
 
 /* ---------- Dibujado ---------- */
+function renderRachas(pid) {
+  const ids = pid ? [me.uid, pid] : [me.uid];
+  const hoy = diaDe(Date.now());
+  let tarjetas = "";
+  let filas = "";
+
+  for (const uid of ids) {
+    const e = estadoRacha(uid);
+    const porcentaje = porcentajeBonus(e.racha);
+    const mio = uid === me.uid;
+    const hoyDar = e.dias[hoy]?.dar ?? 0;
+    const previsto = Math.round((hoyDar * porcentaje) / 100);
+
+    const siguiente = porcentaje >= 50
+      ? "Bonus máximo alcanzado"
+      : `Faltan ${10 - (e.racha % 10)} días para el ${porcentaje + 10}%`;
+    const hoyTexto = e.ultimo === hoy ? "Hoy ya cuenta ✅" : "Hoy aún no ha recibido puntos";
+    const bonusHoy = previsto > 0 ? ` · Bonus de hoy: +${previsto} (se suma al acabar el día)` : "";
+
+    tarjetas += `
+    <div class="saldo ${mio ? "mio" : ""}">
+      <div class="nombre">${mio ? "Tú · " : ""}${esc(nombreDe(uid))}</div>
+      <div class="numero">${e.racha}</div>
+      <div class="unidad">${e.racha === 1 ? "día" : "días"} de racha 🔥</div>
+    </div>`;
+
+    filas += `
+    <div class="item">
+      <div class="icono">${e.racha > 0 ? "🔥" : "💤"}</div>
+      <div class="texto">
+        <div class="titulo">${mio ? "Tu bonus" : `Bonus de ${esc(nombreDe(uid))}`}</div>
+        <div class="detalle">${hoyTexto} · ${siguiente}${bonusHoy}</div>
+      </div>
+      <div class="coste">${porcentaje}%</div>
+    </div>`;
+  }
+
+  $("#rachas-saldos").innerHTML = tarjetas;
+  $("#rachas-saldos").style.gridTemplateColumns = pid ? "1fr 1fr" : "1fr";
+  $("#lista-rachas").innerHTML = filas;
+}
+
 function render() {
   if (!me) return;
   const pid = parejaId();
@@ -509,6 +671,9 @@ function render() {
   $("#titulo-dar").textContent = `${modo === "dar" ? "Dar puntos a" : "Quitar puntos a"} ${nombrePareja}`;
   $("#btn-dar").textContent = modo === "dar" ? "Dar puntos" : "Quitar puntos";
   $("#btn-dar").disabled = !pid;
+
+  // Rachas
+  renderRachas(pid);
 
   // Canjes pendientes en los que participo (los míos para cancelar, los que me piden para cumplir)
   const misPendientes = pendientes()
@@ -623,6 +788,17 @@ function render() {
               <div class="detalle">${fechaCorta(m.ms)}${motivo}</div>
             </div>
             <div class="cantidad menos">−${m.puntos}</div>
+          </div>`;
+        }
+        if (m.tipo === "bonus") {
+          return `
+          <div class="item">
+            <div class="icono">🔥</div>
+            <div class="texto">
+              <div class="titulo">Bonus de racha · ${esc(nombreDe(m.para))}</div>
+              <div class="detalle">${fechaCorta(m.ms)} · ${esc(m.porcentaje)}% de los puntos del ${esc(m.dia)} (racha de ${esc(m.racha)} días)</div>
+            </div>
+            <div class="cantidad mas">+${m.puntos}</div>
           </div>`;
         }
         if (m.tipo === "vale") {
