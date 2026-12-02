@@ -4,7 +4,7 @@ import {
 } from "https://www.gstatic.com/firebasejs/10.14.1/firebase-auth.js";
 import {
   getFirestore, collection, doc, getDoc, setDoc, addDoc, deleteDoc, updateDoc, writeBatch,
-  onSnapshot, serverTimestamp
+  runTransaction, onSnapshot, serverTimestamp
 } from "https://www.gstatic.com/firebasejs/10.14.1/firebase-firestore.js";
 import { firebaseConfig } from "./firebase-config.js";
 
@@ -43,9 +43,10 @@ function fechaCorta(ms) {
 /* ---------- Estado ---------- */
 let me = null;          // usuario autenticado
 let users = {};         // { uid: { nombre, email } }
-let movs = [];          // movimientos (dar / quitar / canje)
+let movs = [];          // movimientos (dar / quitar / canje / vale / vale_canje)
 let recs = [];          // recompensas
 let vales = [];         // vales (un documento por vale)
+let canjes = [];        // canjes (pendiente / cumplido / cancelado)
 let editandoId = null;  // recompensa que se está editando
 let unsubs = [];
 let tabActual = "inicio";
@@ -63,6 +64,17 @@ function saldo(uid) {
   }
   return total;
 }
+
+// Canjes que siguen pendientes (todavía no han descontado nada)
+const pendientes = () => canjes.filter((c) => c.estado === "pendiente");
+// ¿Hay ya un canje pendiente de esta recompensa (por puntos o por vale)?
+const pendienteDe = (recompensaId) => pendientes().find((c) => c.recompensaId === recompensaId);
+// Puntos "reservados" por canjes pendientes de puntos: aún no se han descontado,
+// pero no se pueden gastar en otra cosa.
+const reservados = (uid) =>
+  pendientes()
+    .filter((c) => c.metodo === "puntos" && c.de === uid)
+    .reduce((t, c) => t + c.coste, 0);
 
 function fallo(e) {
   console.error(e);
@@ -91,7 +103,7 @@ onAuthStateChanged(auth, async (user) => {
   unsubs = [];
 
   if (!user) {
-    me = null; users = {}; movs = []; recs = []; vales = [];
+    me = null; users = {}; movs = []; recs = []; vales = []; canjes = [];
     mostrarPantalla("login");
     return;
   }
@@ -132,6 +144,14 @@ onAuthStateChanged(auth, async (user) => {
 
   unsubs.push(onSnapshot(collection(db, "vales"), (s) => {
     vales = s.docs.map((d) => ({ id: d.id, ...d.data() }));
+    render();
+  }, fallo));
+
+  unsubs.push(onSnapshot(collection(db, "canjes"), (s) => {
+    canjes = s.docs.map((d) => {
+      const data = d.data({ serverTimestamps: "estimate" });
+      return { id: d.id, ...data, ms: data.fecha?.toMillis?.() ?? Date.now() };
+    });
     render();
   }, fallo));
 });
@@ -236,6 +256,37 @@ $("#form-rec").addEventListener("submit", (e) => {
   toast("Recompensa añadida 🎁");
 });
 
+/* ---------- Canjes pendientes ---------- */
+// Cierra un canje pendiente como "cumplido" o "cancelado".
+// Se hace en una transacción para que, si los dos pulsan a la vez
+// (uno cancela y el otro cumple), solo valga el primero y no se descuente dos veces.
+// Devuelve los datos del canje, o null si ya no estaba pendiente.
+function resolverCanje(id, nuevoEstado) {
+  const ref = doc(db, "canjes", id);
+  return runTransaction(db, async (tx) => {
+    const snap = await tx.get(ref);
+    if (!snap.exists() || snap.data().estado !== "pendiente") return null;
+    const c = snap.data();
+
+    tx.update(ref, { estado: nuevoEstado, resuelta: serverTimestamp() });
+
+    // Solo al cumplirse se quitan los puntos / el vale
+    if (nuevoEstado === "cumplido") {
+      if (c.metodo === "vale") {
+        if (c.valeId) tx.delete(doc(db, "vales", c.valeId));
+        tx.set(doc(collection(db, "movimientos")), {
+          tipo: "vale_canje", de: c.de, motivo: c.nombre, fecha: serverTimestamp()
+        });
+      } else {
+        tx.set(doc(collection(db, "movimientos")), {
+          tipo: "canje", de: c.de, puntos: c.coste, motivo: c.nombre, fecha: serverTimestamp()
+        });
+      }
+    }
+    return c;
+  });
+}
+
 // Clics en las listas (canjear / borrar), delegados porque se redibujan
 document.addEventListener("click", (e) => {
   const btn = e.target.closest("[data-accion]");
@@ -245,19 +296,24 @@ document.addEventListener("click", (e) => {
   if (btn.dataset.accion === "canjear") {
     const r = recs.find((x) => x.id === id);
     if (!r) return;
-    if (saldo(me.uid) < r.coste) return toast("No tienes puntos suficientes.");
-    if (!confirm(`¿Canjear "${r.nombre}" por ${r.coste} puntos?`)) return;
-    addDoc(collection(db, "movimientos"), {
-      tipo: "canje", de: me.uid, puntos: r.coste, motivo: r.nombre, fecha: serverTimestamp()
+    if (pendienteDe(r.id)) return toast("Ya tienes un canje pendiente de esta recompensa.");
+    if (saldo(me.uid) - reservados(me.uid) < r.coste) {
+      return toast("No tienes puntos suficientes (cuentan los que ya tienes reservados en canjes pendientes).");
+    }
+    if (!confirm(`¿Canjear "${r.nombre}" por ${r.coste} puntos?\n\nQuedará pendiente y los puntos se descontarán cuando ${nombreDe(r.creadaPor)} la marque como cumplida.`)) return;
+
+    addDoc(collection(db, "canjes"), {
+      recompensaId: r.id, nombre: r.nombre, coste: r.coste, metodo: "puntos", valeId: null,
+      de: me.uid, para: r.creadaPor, estado: "pendiente", fecha: serverTimestamp()
     }).catch(fallo);
-    toast("¡Canjeado! 🎉");
-    avisar(r.creadaPor, `🎁 ${nombreDe(me.uid)} ha canjeado **${r.nombre}** (−${r.coste} puntos)`);
+    toast("Canje pendiente ⏳");
+    avisar(r.creadaPor, `🎁 ${nombreDe(me.uid)} ha canjeado **${r.nombre}** (${r.coste} puntos). Queda pendiente hasta que la marques como cumplida ⏳`);
   }
 
   if (btn.dataset.accion === "borrar") {
-    const pendientes = vales.filter((v) => v.recompensaId === id).length;
-    const aviso = pendientes
-      ? `Hay ${pendientes} vale(s) de esta recompensa que seguirán siendo válidos. ¿Borrarla igualmente?`
+    const valesDe = vales.filter((v) => v.recompensaId === id).length;
+    const aviso = valesDe
+      ? `Hay ${valesDe} vale(s) de esta recompensa que seguirán siendo válidos. ¿Borrarla igualmente?`
       : "¿Borrar esta recompensa?";
     if (!confirm(aviso)) return;
     if (editandoId === id) salirDeEdicion();
@@ -306,17 +362,47 @@ document.addEventListener("click", (e) => {
     const v = vales.find((x) => x.id === id);
     if (!v) return;
     const nombre = recs.find((r) => r.id === v.recompensaId)?.nombre ?? v.nombre;
-    if (!confirm(`¿Usar un vale de "${nombre}"?`)) return;
+    if (pendienteDe(v.recompensaId)) return toast("Ya tienes un canje pendiente de esta recompensa.");
+    if (!confirm(`¿Usar un vale de "${nombre}"?\n\nQuedará pendiente y el vale se gastará cuando ${nombreDe(v.de)} la marque como cumplida.`)) return;
 
-    const batch = writeBatch(db);
-    batch.delete(doc(db, "vales", v.id));
-    batch.set(doc(collection(db, "movimientos")), {
-      tipo: "vale_canje", de: me.uid, motivo: nombre, fecha: serverTimestamp()
-    });
-    batch.commit().catch(fallo);
+    addDoc(collection(db, "canjes"), {
+      recompensaId: v.recompensaId, nombre, coste: 0, metodo: "vale", valeId: v.id,
+      de: me.uid, para: v.de, estado: "pendiente", fecha: serverTimestamp()
+    }).catch(fallo);
+    toast("Vale pendiente ⏳");
+    avisar(v.de, `🎟️ ${nombreDe(me.uid)} ha usado un vale de **${nombre}**. Queda pendiente hasta que la marques como cumplida ⏳`);
+  }
 
-    toast("¡Vale usado! 🎉");
-    avisar(v.de, `🎟️ ${nombreDe(me.uid)} ha usado un vale de **${nombre}**`);
+  // Quien ofrece la recompensa la marca como cumplida
+  if (btn.dataset.accion === "cumplir") {
+    const c = canjes.find((x) => x.id === id);
+    if (!c || c.estado !== "pendiente" || c.para !== me.uid) return;
+    if (c.metodo === "puntos" && saldo(c.de) < c.coste) {
+      return toast(`${nombreDe(c.de)} ya no tiene puntos suficientes para esto.`);
+    }
+    if (!confirm(`¿Marcar "${c.nombre}" como cumplida?`)) return;
+
+    resolverCanje(id, "cumplido").then((res) => {
+      if (!res) return toast("Este canje ya no estaba pendiente.");
+      toast("¡Marcada como cumplida! ✅");
+      const coste = res.metodo === "vale" ? "se ha gastado el vale" : `−${res.coste} puntos`;
+      avisar(res.de, `✅ ${nombreDe(me.uid)} ha cumplido **${res.nombre}** (${coste})`);
+    }).catch(fallo);
+  }
+
+  // Solo quien canjeó puede cancelar (por si se canjeó por error)
+  if (btn.dataset.accion === "cancelar-canje") {
+    const c = canjes.find((x) => x.id === id);
+    if (!c || c.estado !== "pendiente" || c.de !== me.uid) return;
+    if (!confirm(`¿Cancelar el canje de "${c.nombre}"? No se descontará nada.`)) return;
+
+    resolverCanje(id, "cancelado").then((res) => {
+      if (!res) return toast("Este canje ya no estaba pendiente.");
+      toast("Canje cancelado");
+      const texto = `↩️ ${nombreDe(res.de)} ha cancelado el canje de **${res.nombre}**. No se ha descontado nada`;
+      avisar(res.para, texto);
+      avisar(res.de, texto);
+    }).catch(fallo);
   }
 });
 
@@ -424,6 +510,32 @@ function render() {
   $("#btn-dar").textContent = modo === "dar" ? "Dar puntos" : "Quitar puntos";
   $("#btn-dar").disabled = !pid;
 
+  // Canjes pendientes en los que participo (los míos para cancelar, los que me piden para cumplir)
+  const misPendientes = pendientes()
+    .filter((c) => c.de === me.uid || c.para === me.uid)
+    .sort((a, b) => a.ms - b.ms);
+  const filasPend = misPendientes.map((c) => {
+    const mio = c.de === me.uid;
+    const que = c.metodo === "vale" ? "con vale" : `${c.coste} puntos`;
+    const quien = mio
+      ? `Esperando a que ${esc(nombreDe(c.para))} la cumpla`
+      : `Canjeada por ${esc(nombreDe(c.de))}`;
+    const boton = mio
+      ? `<button class="boton chico peligro" data-accion="cancelar-canje" data-id="${c.id}">Cancelar</button>`
+      : `<button class="boton chico" data-accion="cumplir" data-id="${c.id}">Cumplida ✅</button>`;
+    return `
+      <div class="item">
+        <div class="icono">⏳</div>
+        <div class="texto">
+          <div class="titulo">${esc(c.nombre)}</div>
+          <div class="detalle">${quien} · ${que} · ${fechaCorta(c.ms)}</div>
+        </div>
+        ${boton}
+      </div>`;
+  });
+  $("#seccion-pendientes").classList.toggle("oculto", filasPend.length === 0);
+  $("#lista-pendientes").innerHTML = filasPend.join("");
+
   // Vales que tengo (agrupados por recompensa)
   const grupos = {};
   for (const v of vales.filter((x) => x.para === me.uid)) {
@@ -431,6 +543,7 @@ function render() {
   }
   const filasVales = Object.entries(grupos).map(([recId, lista]) => {
     const nombre = recs.find((r) => r.id === recId)?.nombre ?? lista[0].nombre;
+    const enCurso = !!pendienteDe(recId);
     return `
       <div class="item">
         <div class="icono">🎟️</div>
@@ -439,17 +552,19 @@ function render() {
           <div class="detalle">Gratis · de ${esc(nombreDe(lista[0].de))}</div>
         </div>
         <div class="coste">×${lista.length}</div>
-        <button class="boton chico" data-accion="usar-vale" data-id="${lista[0].id}">Usar</button>
+        <button class="boton chico" data-accion="usar-vale" data-id="${lista[0].id}" ${enCurso ? "disabled" : ""}>${enCurso ? "Pendiente" : "Usar"}</button>
       </div>`;
   });
   $("#seccion-vales").classList.toggle("oculto", filasVales.length === 0);
   $("#lista-vales").innerHTML = filasVales.join("");
 
   // Recompensas para canjear (las que mi pareja ha creado para mí)
-  const misPuntos = saldo(me.uid);
+  const misPuntos = saldo(me.uid) - reservados(me.uid);
   const paraMi = recs.filter((r) => r.paraUid === me.uid).sort((a, b) => a.coste - b.coste);
   $("#lista-canje").innerHTML = paraMi.length
-    ? paraMi.map((r) => `
+    ? paraMi.map((r) => {
+        const enCurso = !!pendienteDe(r.id);
+        return `
       <div class="item">
         <div class="icono">🎁</div>
         <div class="texto">
@@ -457,8 +572,9 @@ function render() {
           <div class="detalle">Por ${esc(nombreDe(r.creadaPor))}</div>
         </div>
         <div class="coste">${r.coste}</div>
-        <button class="boton chico" data-accion="canjear" data-id="${r.id}" ${misPuntos < r.coste ? "disabled" : ""}>Canjear</button>
-      </div>`).join("")
+        <button class="boton chico" data-accion="canjear" data-id="${r.id}" ${enCurso || misPuntos < r.coste ? "disabled" : ""}>${enCurso ? "Pendiente" : "Canjear"}</button>
+      </div>`;
+      }).join("")
     : `<div class="vacio">Todavía no hay recompensas para ti.</div>`;
 
   // Recompensas que yo ofrezco
