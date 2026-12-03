@@ -38,13 +38,14 @@ Los puntos **no se guardan como un número**: cada acción es un documento y el 
 
 | Colección | Contenido |
 |---|---|
-| `users` | Un documento por persona: `nombre`, `email` y `webhook` (URL de Discord donde recibe los avisos). |
+| `users` | Un documento por persona: `nombre`, `email`, `webhook` (URL de Discord donde recibe los avisos) y `cumple` (MM-DD). |
 | `movimientos` | Historial. Campo `tipo`: `dar` (suma al otro), `quitar` (resta al otro), `canje` (resta a quien canjea), `vale` (se entrega un vale), `vale_canje` (se usa un vale) y `bonus` (suma a quien tiene racha). `vale` y `vale_canje` no afectan al saldo. Los `canje` y `vale_canje` **solo se crean cuando el canje se marca como cumplido**. Los `bonus` tienen un id fijo `bonus_<uid>_<día>` (guardan `porcentaje`, `racha` y `dia`) para que nunca se creen dos veces. Un movimiento borrado **no se elimina**: se marca con `borrado: true`, `borradoPor` y `borradoEn`, y deja de contar para saldo, racha y bonus. |
 | `recompensas` | `nombre`, `coste`, `creadaPor` y `paraUid`. Cada uno crea las recompensas que ofrece al otro (a mano o aceptando una sugerencia). |
 | `vales` | Un documento por vale: `recompensaId`, `nombre`, `de`, `para`. Al marcar como cumplido un canje con vale se borra su documento. |
 | `canjes` | Un documento por canje: `recompensaId`, `nombre`, `coste`, `metodo` (`puntos` o `vale`), `valeId` (solo si es con vale), `de` (quien canjea), `para` (quien ofrece), `estado` (`pendiente`, `cumplido` o `cancelado`), `fecha` y `resuelta`. Se guardan en la base de datos, así que no se pierden si cambias de móvil. |
 | `sugerencias` | Un documento por sugerencia: `nombre`, `coste` (el propuesto), `de` (quien sugiere), `para` (quien responde), `estado` (`pendiente`, `aceptada` o `rechazada`), `fecha` y `resuelta`. Si se acepta: `recompensaId` y `costeFinal`. Si se rechaza: `motivoRechazo` (puede estar vacío). |
-| `config` | Documento `rachas` con `inicio` (día AAAA-MM-DD desde el que cuentan las rachas). Lo crea la app sola la primera vez. |
+| `sorpresas` | Un documento por vale sorpresa ya entregado (id `<año>_<evento>_<uid>`), para que no se repita. El vale está en `vales` con `comodin: true`. |
+| `config` | Documento `sorpresas` con `desde` (día desde el que se entregan). Documento `rachas` con `inicio` (día AAAA-MM-DD desde el que cuentan las rachas). Lo crea la app sola la primera vez. |
 
 ## 4. Funcionalidades implementadas
 - **Login** con email y contraseña (solo vuestras dos cuentas).
@@ -63,6 +64,12 @@ Los puntos **no se guardan como un número**: cada acción es un documento y el 
   - **Rechazar:** se puede escribir un motivo (opcional, máx. 200 caracteres), que se envía por Discord y se ve en la lista.
   - Aceptar y rechazar usan una transacción, así que una sugerencia no se puede resolver dos veces ni crear la recompensa duplicada.
   - **Avisos por Discord:** al sugerir (a quien la recibe) y al aceptar o rechazar (a quien la sugirió).
+- **Vales sorpresa:**
+  - En días especiales se entrega un vale "Vale por X" que canjea **gratis una vez cualquier recompensa** que te ofrezca tu pareja. Se ve en "Mis vales" y sigue el mismo ciclo pendiente / cumplido / cancelado.
+  - Cumpleaños: solo a quien cumple años. Cada uno guarda el suyo en Inicio → "Mi cumpleaños".
+  - A los dos: Aniversario (17/04), Navidad (25/12), San Valentín (14/02), Nou d'Octubre (9/10), Año Nuevo (1/1), Crema de Fallas (19/03) y San Juan (24/06). La lista está en `FESTIVOS` de `app.js`.
+  - Sin servidor: se crean al abrir la app ese día o después. Solo cuentan los días desde que se activó la función. No caducan.
+  - Aviso por Discord a quien lo recibe y apunte en el Historial.
 - **Estado del canje (pendiente / cumplido / cancelado):**
   - Al canjear una recompensa (con puntos o con vale) queda **pendiente** hasta que quien la ofrece la marque como **cumplida**. Los pendientes se ven en la sección "Pendientes ⏳" de la pestaña Recompensas.
   - **No se quitan ni los puntos ni el vale hasta que se marca como cumplida.** Mientras tanto los puntos de un canje pendiente quedan *reservados*: no se pueden gastar en otra recompensa, aunque el saldo que se ve no cambia.
@@ -110,7 +117,7 @@ Los puntos **no se guardan como un número**: cada acción es un documento y el 
 - **Si la web no refleja un cambio:** comprobar que el despliegue terminó (pestaña Actions), probar en ventana de incógnito y, si hace falta, limpiar los datos del sitio.
 
 ## 7. Empezar de cero (borrar datos de prueba)
-En la consola de Firebase → Firestore Database → Datos, eliminar la colección `movimientos` pone los saldos y las rachas a 0 y vacía el historial. Si también se quieren quitar los vales, las recompensas, los canjes y las sugerencias, hay que eliminar `vales`, `recompensas`, `canjes` y `sugerencias`. Para que las rachas empiecen otra vez desde hoy, eliminar también el documento `config/rachas` (se vuelve a crear solo). **No** hay que borrar `users`, porque contiene los nombres y los webhooks de Discord.
+En la consola de Firebase → Firestore Database → Datos, eliminar la colección `movimientos` pone los saldos y las rachas a 0 y vacía el historial. Si también se quieren quitar los vales, las recompensas, los canjes y las sugerencias, hay que eliminar `vales`, `recompensas`, `canjes` y `sugerencias`. Eliminar `sorpresas` y `config/sorpresas` reinicia los vales sorpresa. Para que las rachas empiecen otra vez desde hoy, eliminar también el documento `config/rachas` (se vuelve a crear solo). **No** hay que borrar `users`, porque contiene los nombres y los webhooks de Discord.
 
 ## 8. Limitaciones conocidas
 - Entre vosotros hay confianza total: las reglas dejan que cualquiera de los dos edite cualquier dato (incluido borrar movimientos del otro).

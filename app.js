@@ -48,6 +48,8 @@ let recs = [];          // recompensas
 let vales = [];         // vales (un documento por vale)
 let canjes = [];        // canjes (pendiente / cumplido / cancelado)
 let sugerencias = [];   // sugerencias de recompensas (pendiente / aceptada / rechazada)
+let sorpresasDesde = null;       // día desde el que se entregan vales sorpresa (config/sorpresas)
+let sorpresasEntregadas = null;  // Set con los ids de las sorpresas ya entregadas (null = sin cargar)
 let rachasInicio = null; // día (AAAA-MM-DD) desde el que cuentan las rachas (config/rachas)
 let listoMovs = false;  // ya se han cargado los movimientos de la base de datos
 let editandoId = null;  // recompensa que se está editando
@@ -188,8 +190,129 @@ function revisarBonus() {
 setInterval(() => {
   if (!me) return;
   revisarBonus();
+  revisarSorpresas();
   render();
 }, 60000);
+
+/* ---------- Vales sorpresa ---------- */
+// Días especiales en formato MM-DD. El cumpleaños de cada uno está en users.cumple.
+const FESTIVOS = [
+  { id: "aniversario", nombre: "Aniversario", dia: "04-17" },
+  { id: "navidad", nombre: "Navidad", dia: "12-25" },
+  { id: "sanvalentin", nombre: "San Valentín", dia: "02-14" },
+  { id: "noudoctubre", nombre: "Nou d'Octubre", dia: "10-09" },
+  { id: "anonuevo", nombre: "Año Nuevo", dia: "01-01" },
+  { id: "crema", nombre: "Crema de Fallas", dia: "03-19" },
+  { id: "sanjuan", nombre: "San Juan", dia: "06-24" }
+];
+
+let creandoDesde = false;
+function crearInicioSorpresas() {
+  if (creandoDesde) return;
+  creandoDesde = true;
+  const ref = doc(db, "config", "sorpresas");
+  runTransaction(db, async (tx) => {
+    const s = await tx.get(ref);
+    if (!s.exists()) tx.set(ref, { desde: diaDe(Date.now()) });
+  }).catch((e) => { console.error(e); creandoDesde = false; });
+}
+
+// No hay servidor: los vales se crean cuando alguno de los dos abre la app el día señalado
+// o después (si nadie la abrió ese día, no se pierden). La colección "sorpresas" recuerda
+// lo ya entregado, así no se repite aunque el vale ya se haya gastado.
+const sorpresasEnCurso = new Set();
+function revisarSorpresas() {
+  const pid = parejaId();
+  if (!me || !pid || !sorpresasDesde || !sorpresasEntregadas) return;
+  const hoy = diaDe(Date.now());
+  const uids = [me.uid, pid];
+
+  for (let año = Number(sorpresasDesde.slice(0, 4)); año <= Number(hoy.slice(0, 4)); año++) {
+    const eventos = [];
+    for (const uid of uids) {
+      for (const f of FESTIVOS) eventos.push({ ...f, uid });
+      const cumple = users[uid]?.cumple;
+      if (cumple) eventos.push({ id: "cumple", nombre: "Cumpleaños", dia: cumple, uid });
+    }
+    for (const ev of eventos) {
+      const fecha = `${año}-${ev.dia}`;
+      if (fecha < sorpresasDesde || fecha > hoy) continue;
+      // Un solo cumpleaños por persona y año, aunque se cambie la fecha
+      const id = `${año}_${ev.id}_${ev.uid}`;
+      if (sorpresasEntregadas.has(id) || sorpresasEnCurso.has(id)) continue;
+      entregarSorpresa(id, ev, fecha, uids.find((u) => u !== ev.uid));
+    }
+  }
+}
+
+function entregarSorpresa(id, ev, dia, de) {
+  sorpresasEnCurso.add(id);
+  const nombre = `Vale por ${ev.nombre}`;
+  const ref = doc(db, "sorpresas", id);
+  runTransaction(db, async (tx) => {
+    const s = await tx.get(ref);
+    if (s.exists()) return false;
+    tx.set(ref, { para: ev.uid, nombre, dia, fecha: serverTimestamp() });
+    tx.set(doc(db, "vales", `sorpresa_${id}`), {
+      comodin: true, recompensaId: null, nombre, de, para: ev.uid, fecha: serverTimestamp()
+    });
+    tx.set(doc(db, "movimientos", `sorpresa_${id}`), {
+      tipo: "sorpresa", para: ev.uid, motivo: nombre, fecha: serverTimestamp()
+    });
+    return true;
+  }).then((creado) => {
+    if (creado) avisar(ev.uid, `🎉 ¡Sorpresa! Tienes un **${nombre}**: canjea gratis la recompensa que quieras`);
+  }).catch((e) => console.error(e)).finally(() => sorpresasEnCurso.delete(id));
+}
+
+// ¿Este vale está ya metido en un canje pendiente?
+const valeEnUso = (valeId) => pendientes().some((c) => c.valeId === valeId);
+
+// Un vale sorpresa sirve para cualquier recompensa de las que me ofrecen
+function usarComodin(id) {
+  const v = vales.find((x) => x.id === id);
+  if (!v || v.para !== me.uid) return;
+  if (valeEnUso(v.id)) return toast("Este vale ya está en un canje pendiente.");
+
+  const libres = recs
+    .filter((r) => r.paraUid === me.uid && !pendienteDe(r.id))
+    .sort((a, b) => a.coste - b.coste);
+  if (!libres.length) return toast("No hay recompensas disponibles para canjear ahora.");
+
+  const lista = libres.map((r, i) => `${i + 1}. ${r.nombre} (${r.coste})`).join("\n");
+  const entrada = prompt(`${v.nombre}: escribe el número de la recompensa que quieres.\n\n${lista}`);
+  if (entrada === null) return;
+  const r = libres[Number(entrada.trim()) - 1];
+  if (!r) return toast("Ese número no está en la lista.");
+  if (!confirm(`¿Usar "${v.nombre}" para "${r.nombre}"?\n\nQuedará pendiente hasta que ${nombreDe(v.de)} la marque como cumplida.`)) return;
+
+  addDoc(collection(db, "canjes"), {
+    recompensaId: r.id, nombre: r.nombre, coste: 0, metodo: "vale", valeId: v.id,
+    de: me.uid, para: v.de, estado: "pendiente", fecha: serverTimestamp()
+  }).catch(fallo);
+  toast("Vale pendiente ⏳");
+  avisar(v.de, `🎉 ${nombreDe(me.uid)} ha usado su **${v.nombre}** para **${r.nombre}**. Queda pendiente hasta que la marques como cumplida ⏳`);
+}
+
+$("#btn-cumple").addEventListener("click", () => {
+  const actual = users[me.uid]?.cumple;
+  const entrada = prompt(
+    "Tu cumpleaños (día/mes, por ejemplo 05/09):",
+    actual ? actual.split("-").reverse().join("/") : ""
+  );
+  if (entrada === null) return;
+  const m = entrada.trim().match(/^(\d{1,2})\/(\d{1,2})$/);
+  const dia = Number(m?.[1]);
+  const mes = Number(m?.[2]);
+  // 2000 es bisiesto, así que el 29/02 también vale
+  if (!m || mes < 1 || mes > 12 || dia < 1 || dia > new Date(2000, mes, 0).getDate()) {
+    return toast("Escribe la fecha como día/mes.");
+  }
+  const cumple = `${String(mes).padStart(2, "0")}-${String(dia).padStart(2, "0")}`;
+  setDoc(doc(db, "users", me.uid), { cumple }, { merge: true })
+    .then(() => toast("Cumpleaños guardado 🎂"))
+    .catch(fallo);
+});
 
 /* ---------- Autenticación ---------- */
 $("#form-login").addEventListener("submit", async (e) => {
@@ -214,6 +337,9 @@ onAuthStateChanged(auth, async (user) => {
   listoMovs = false;
   rachasInicio = null;
   creandoInicio = false;
+  sorpresasDesde = null;
+  sorpresasEntregadas = null;
+  creandoDesde = false;
 
   if (!user) {
     me = null; users = {}; movs = []; recs = []; vales = []; canjes = []; sugerencias = [];
@@ -242,6 +368,21 @@ onAuthStateChanged(auth, async (user) => {
     s.forEach((d) => (users[d.id] = d.data()));
     render();
     revisarBonus();
+    revisarSorpresas();
+  }, fallo));
+
+  unsubs.push(onSnapshot(doc(db, "config", "sorpresas"), (s) => {
+    if (s.exists()) {
+      sorpresasDesde = s.data().desde || null;
+      revisarSorpresas();
+    } else {
+      crearInicioSorpresas();
+    }
+  }, fallo));
+
+  unsubs.push(onSnapshot(collection(db, "sorpresas"), (s) => {
+    sorpresasEntregadas = new Set(s.docs.map((d) => d.id));
+    revisarSorpresas();
   }, fallo));
 
   unsubs.push(onSnapshot(collection(db, "movimientos"), (s) => {
@@ -590,6 +731,10 @@ document.addEventListener("click", (e) => {
     rechazarSugerencia(id);
   }
 
+  if (btn.dataset.accion === "usar-comodin") {
+    usarComodin(id);
+  }
+
   if (btn.dataset.accion === "canjear") {
     const r = recs.find((x) => x.id === id);
     if (!r) return;
@@ -932,7 +1077,7 @@ function render() {
 
   // Vales que tengo (agrupados por recompensa)
   const grupos = {};
-  for (const v of vales.filter((x) => x.para === me.uid)) {
+  for (const v of vales.filter((x) => x.para === me.uid && !x.comodin)) {
     (grupos[v.recompensaId] = grupos[v.recompensaId] || []).push(v);
   }
   const filasVales = Object.entries(grupos).map(([recId, lista]) => {
@@ -949,6 +1094,19 @@ function render() {
         <button class="boton chico" data-accion="usar-vale" data-id="${lista[0].id}" ${enCurso ? "disabled" : ""}>${enCurso ? "Pendiente" : "Usar"}</button>
       </div>`;
   });
+  // Vales sorpresa (sirven para cualquier recompensa)
+  for (const v of vales.filter((x) => x.para === me.uid && x.comodin)) {
+    const enCurso = valeEnUso(v.id);
+    filasVales.unshift(`
+      <div class="item">
+        <div class="icono">🎉</div>
+        <div class="texto">
+          <div class="titulo">${esc(v.nombre)}</div>
+          <div class="detalle">Gratis · cualquier recompensa</div>
+        </div>
+        <button class="boton chico" data-accion="usar-comodin" data-id="${v.id}" ${enCurso ? "disabled" : ""}>${enCurso ? "Pendiente" : "Usar"}</button>
+      </div>`);
+  }
   $("#seccion-vales").classList.toggle("oculto", filasVales.length === 0);
   $("#lista-vales").innerHTML = filasVales.join("");
 
@@ -1021,6 +1179,17 @@ function render() {
               <div class="detalle">${fechaCorta(m.ms)} · ${esc(m.porcentaje)}% de los puntos del ${esc(m.dia)} (racha de ${esc(m.racha)} días)</div>
             </div>
             <div class="cantidad mas">+${m.puntos}</div>
+          </div>`;
+        }
+        if (m.tipo === "sorpresa") {
+          return `
+          <div class="item">
+            <div class="icono">🎉</div>
+            <div class="texto">
+              <div class="titulo">${esc(m.motivo)} · ${esc(nombreDe(m.para))}</div>
+              <div class="detalle">${fechaCorta(m.ms)} · Vale sorpresa</div>
+            </div>
+            <div class="cantidad mas">×1</div>
           </div>`;
         }
         if (m.tipo === "vale") {
