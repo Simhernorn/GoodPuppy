@@ -39,7 +39,7 @@ Los puntos **no se guardan como un número**: cada acción es un documento y el 
 | Colección | Contenido |
 |---|---|
 | `users` | Un documento por persona: `nombre`, `email` y `webhook` (URL de Discord donde recibe los avisos). |
-| `movimientos` | Historial. Campo `tipo`: `dar` (suma al otro), `quitar` (resta al otro), `canje` (resta a quien canjea), `vale` (se entrega un vale), `vale_canje` (se usa un vale) y `bonus` (suma a quien tiene racha). `vale` y `vale_canje` no afectan al saldo. Los `canje` y `vale_canje` **solo se crean cuando el canje se marca como cumplido**. Los `bonus` tienen un id fijo `bonus_<uid>_<día>` (guardan `porcentaje`, `racha` y `dia`) para que nunca se creen dos veces. |
+| `movimientos` | Historial. Campo `tipo`: `dar` (suma al otro), `quitar` (resta al otro), `canje` (resta a quien canjea), `vale` (se entrega un vale), `vale_canje` (se usa un vale) y `bonus` (suma a quien tiene racha). `vale` y `vale_canje` no afectan al saldo. Los `canje` y `vale_canje` **solo se crean cuando el canje se marca como cumplido**. Los `bonus` tienen un id fijo `bonus_<uid>_<día>` (guardan `porcentaje`, `racha` y `dia`) para que nunca se creen dos veces. Un movimiento borrado **no se elimina**: se marca con `borrado: true`, `borradoPor` y `borradoEn`, y deja de contar para saldo, racha y bonus. |
 | `recompensas` | `nombre`, `coste`, `creadaPor` y `paraUid`. Cada uno crea las recompensas que ofrece al otro. |
 | `vales` | Un documento por vale: `recompensaId`, `nombre`, `de`, `para`. Al marcar como cumplido un canje con vale se borra su documento. |
 | `canjes` | Un documento por canje: `recompensaId`, `nombre`, `coste`, `metodo` (`puntos` o `vale`), `valeId` (solo si es con vale), `de` (quien canjea), `para` (quien ofrece), `estado` (`pendiente`, `cumplido` o `cancelado`), `fecha` y `resuelta`. Se guardan en la base de datos, así que no se pierden si cambias de móvil. |
@@ -68,8 +68,15 @@ Los puntos **no se guardan como un número**: cada acción es un documento y el 
   - La sección muestra, por persona: días de racha, bonus actual, si hoy ya cuenta, cuántos días faltan para el siguiente nivel y el bonus previsto de hoy.
   - **Dónde se guarda:** la racha no es un número suelto, se calcula siempre a partir de los movimientos guardados en Firestore (desde el día `config/rachas.inicio`), así que es igual en cualquier móvil y no se puede desincronizar. Los días se cuentan en hora de España (`Europe/Madrid`).
   - **Aviso por Discord** cuando se rompe una racha (a los dos), solo si la persona tenía racha.
-- **Historial** de todo lo que ha pasado: puntos dados, quitados, canjes cumplidos, vales y bonus de racha.
-- **Avisos por Discord:** cada uno tiene un canal con su propio webhook, pegado en Inicio → "Avisos de Discord" (se guarda en `users`). Se envía aviso cuando alguien da o quita puntos, da un vale, canjea una recompensa (queda pendiente), la marca como cumplida, cancela el canje (a los dos) o rompe una racha (a los dos). Se usa `mode: "no-cors"` porque Discord no devuelve cabeceras CORS: el mensaje llega, pero la app no recibe confirmación. Si el móvil de quien actúa no tiene internet, los datos se sincronizan después pero el aviso se pierde.
+- **Borrar / deshacer movimientos** (Historial → botón "Borrar" en cada movimiento de puntos dado o quitado):
+  - Cualquiera de los dos puede borrar un `dar` o un `quitar`. Pide confirmación y, si cambia la racha, avisa de cómo quedará.
+  - **No se elimina de la base de datos:** queda en el Historial tachado, con "Borrado por …". Saldo, racha y bonus se recalculan sin ese movimiento, así que **la racha se restaura sola** a como estaría sin él.
+  - **Aviso por Discord** a los dos: quién lo borró y qué movimiento era (y el cambio de racha, si lo hay).
+  - No se puede borrar un `dar` si la persona ya ha gastado o reservado esos puntos (canje cumplido o pendiente).
+  - Si el movimiento borrado afectaba a un bonus de un día ya cerrado, ese bonus se corrige solo.
+  - De momento solo se pueden borrar `dar` y `quitar` (no canjes, vales ni bonus).
+- **Historial** de todo lo que ha pasado: puntos dados, quitados (y los borrados, tachados), canjes cumplidos, vales y bonus de racha.
+- **Avisos por Discord:** cada uno tiene un canal con su propio webhook, pegado en Inicio → "Avisos de Discord" (se guarda en `users`). Se envía aviso cuando alguien da o quita puntos, da un vale, canjea una recompensa (queda pendiente), la marca como cumplida, cancela el canje (a los dos), rompe una racha (a los dos) o borra un movimiento (a los dos). Se usa `mode: "no-cors"` porque Discord no devuelve cabeceras CORS: el mensaje llega, pero la app no recibe confirmación. Si el móvil de quien actúa no tiene internet, los datos se sincronizan después pero el aviso se pierde.
 - **Tema claro / oscuro / automático** (sigue al sistema por defecto), guardado por dispositivo.
 - **PWA instalable:** `manifest.json`, iconos y un service worker "primero red" (siempre intenta cargar la versión nueva y usa la copia guardada si no hay conexión).
 
@@ -78,7 +85,7 @@ Los puntos **no se guardan como un número**: cada acción es un documento y el 
 |---|---|
 | `index.html` | Estructura de las pantallas y menú ☰. |
 | `style.css` | Estilos y colores de los dos temas. |
-| `app.js` | Toda la lógica (login, Firestore, vales, canjes pendientes, rachas y bonus, avisos, tema). |
+| `app.js` | Toda la lógica (login, Firestore, vales, canjes pendientes, rachas y bonus, borrado de movimientos, avisos, tema). |
 | `firebase-config.js` | Configuración de tu proyecto de Firebase. |
 | `manifest.json` | Nombre e iconos de la PWA. |
 | `sw.js` | Service worker. |
@@ -97,12 +104,13 @@ Los puntos **no se guardan como un número**: cada acción es un documento y el 
 En la consola de Firebase → Firestore Database → Datos, eliminar la colección `movimientos` pone los saldos y las rachas a 0 y vacía el historial. Si también se quieren quitar los vales, las recompensas y los canjes, hay que eliminar `vales`, `recompensas` y `canjes`. Para que las rachas empiecen otra vez desde hoy, eliminar también el documento `config/rachas` (se vuelve a crear solo). **No** hay que borrar `users`, porque contiene los nombres y los webhooks de Discord.
 
 ## 8. Limitaciones conocidas
-- Entre vosotros hay confianza total: las reglas dejan que cualquiera de los dos edite cualquier dato.
+- Entre vosotros hay confianza total: las reglas dejan que cualquiera de los dos edite cualquier dato (incluido borrar movimientos del otro).
 - Las notificaciones push reales y los recordatorios programados necesitarían un servidor (plan Blaze de Firebase, que pide tarjeta), por eso se optó por Discord.
 - **El bonus de racha no se suma exactamente a medianoche:** sin servidor, se apunta la primera vez que alguno de los dos abre la app (o la tiene abierta) después de que termine el día. El saldo queda igual, pero puede aparecer unas horas más tarde.
 - Sin conexión, la app abre pero no sincroniza hasta que vuelva internet. Marcar como cumplido o cancelar un canje, y apuntar un bonus, necesitan conexión (usan una transacción).
 - Los canjes cancelados se guardan en `canjes` con estado `cancelado`, pero de momento no aparecen en el Historial.
 - Las rachas solo cuentan desde el día en que se creó `config/rachas`; lo anterior no genera racha ni bonus.
+- Un movimiento borrado no se puede restaurar desde la app (sigue en la base de datos con `borrado: true`).
 
 ## 9. Siguientes pasos
-Ver `TODO.md`. Las ideas con más prioridad son poder deshacer movimientos y los motivos rápidos (el canje con estado "pendiente / cumplido" y las rachas ya están hechos).
+Ver `TODO.md`. Las ideas con más prioridad son los motivos rápidos (el canje pendiente / cumplido, las rachas y el borrado de movimientos ya están hechos).

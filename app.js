@@ -43,7 +43,7 @@ function fechaCorta(ms) {
 /* ---------- Estado ---------- */
 let me = null;          // usuario autenticado
 let users = {};         // { uid: { nombre, email } }
-let movs = [];          // movimientos (dar / quitar / canje / vale / vale_canje / bonus)
+let movs = [];          // movimientos (dar / quitar / canje / vale / vale_canje / bonus). Los borrados se conservan con borrado: true
 let recs = [];          // recompensas
 let vales = [];         // vales (un documento por vale)
 let canjes = [];        // canjes (pendiente / cumplido / cancelado)
@@ -57,9 +57,11 @@ let modo = "dar";       // "dar" o "quitar"
 const nombreDe = (uid) => users[uid]?.nombre || "Alguien";
 const parejaId = () => Object.keys(users).find((id) => id !== me?.uid) || null;
 
+// Los movimientos borrados no cuentan para nada (saldo, racha, bonus), pero siguen guardados.
 function saldo(uid) {
   let total = 0;
   for (const m of movs) {
+    if (m.borrado) continue;
     if (m.tipo === "dar" && m.para === uid) total += m.puntos;
     if (m.tipo === "bonus" && m.para === uid) total += m.puntos;
     if (m.tipo === "canje" && m.de === uid) total -= m.puntos;
@@ -95,16 +97,17 @@ const porcentajeBonus = (racha) => Math.min(50, Math.floor(racha / 10) * 10);
 //  - "dar": si ese día todavía no contaba, la racha suma 1
 //  - "quitar": la racha vuelve a 0 (y si luego recibe puntos ese mismo día, vuelve a ser 1)
 //  - canjear puntos o usar un vale no cuenta: no rompe la racha
-// Solo se tienen en cuenta los movimientos desde rachasInicio.
+// Solo se tienen en cuenta los movimientos no borrados desde rachasInicio.
+// "excluirId" sirve para calcular cómo quedaría la racha si se borrara ese movimiento.
 // Devuelve la racha actual, el último día contado y, por día, los puntos recibidos y la racha al terminar el día.
-function estadoRacha(uid) {
+function estadoRacha(uid, excluirId = null) {
   let racha = 0;
   let ultimo = null;
   const dias = {};
   if (!rachasInicio) return { racha, ultimo, dias };
 
   const eventos = movs
-    .filter((m) => (m.tipo === "dar" || m.tipo === "quitar") && m.para === uid)
+    .filter((m) => !m.borrado && m.id !== excluirId && (m.tipo === "dar" || m.tipo === "quitar") && m.para === uid)
     .map((m) => ({ tipo: m.tipo, puntos: m.puntos, ms: m.ms, dia: diaDe(m.ms) }))
     .filter((m) => m.dia >= rachasInicio)
     .sort((a, b) => a.ms - b.ms);
@@ -139,6 +142,8 @@ function crearInicioRachas() {
 // (según tu racha al terminar el día). Se guarda como un movimiento con id fijo
 // "bonus_<uid>_<día>", así aunque los dos móviles lo intenten a la vez solo se crea uno.
 // No hay servidor: se apunta la primera vez que alguno de los dos tiene la app abierta pasada la medianoche.
+// Si luego se borra un movimiento y cambia lo que correspondía, el bonus de esos días se corrige solo.
+// (Un bonus que se hubiera borrado a mano en la base de datos no se vuelve a crear.)
 const bonusEnCurso = new Set();
 function revisarBonus() {
   if (!me || !listoMovs || !rachasInicio) return;
@@ -146,24 +151,33 @@ function revisarBonus() {
 
   for (const uid of Object.keys(users)) {
     const { dias } = estadoRacha(uid);
-    for (const [dia, d] of Object.entries(dias)) {
-      if (dia >= hoy || d.dar <= 0) continue; // solo días ya terminados con puntos recibidos
-      const porcentaje = porcentajeBonus(d.racha);
+    const diasRevisar = new Set(Object.keys(dias));
+    for (const m of movs) if (m.tipo === "bonus" && m.para === uid && m.dia) diasRevisar.add(m.dia);
+
+    for (const dia of diasRevisar) {
+      if (dia >= hoy) continue; // solo días ya terminados
+      const d = dias[dia] || { dar: 0, racha: 0 };
+      const porcentaje = d.dar > 0 ? porcentajeBonus(d.racha) : 0;
       const puntos = Math.round((d.dar * porcentaje) / 100);
-      if (puntos <= 0) continue;
 
       const id = `bonus_${uid}_${dia}`;
-      if (bonusEnCurso.has(id) || movs.some((m) => m.id === id)) continue;
+      const actual = movs.find((m) => m.id === id);
+      if (actual?.borrado) continue;
+      const alDia = actual
+        ? actual.puntos === puntos && actual.porcentaje === porcentaje && actual.racha === d.racha
+        : puntos <= 0;
+      if (alDia || bonusEnCurso.has(id)) continue;
       bonusEnCurso.add(id);
 
+      const datos = { puntos, porcentaje, racha: d.racha, motivo: `Bonus de racha (${porcentaje}%)` };
       const ref = doc(db, "movimientos", id);
       runTransaction(db, async (tx) => {
         const s = await tx.get(ref);
-        if (s.exists()) return;
-        tx.set(ref, {
-          tipo: "bonus", para: uid, puntos, porcentaje, racha: d.racha, dia,
-          motivo: `Bonus de racha (${porcentaje}%)`, fecha: serverTimestamp()
-        });
+        if (s.exists()) {
+          if (!s.data().borrado) tx.update(ref, datos);
+        } else if (puntos > 0) {
+          tx.set(ref, { tipo: "bonus", para: uid, dia, ...datos, fecha: serverTimestamp() });
+        }
       }).catch((e) => console.error(e)).finally(() => bonusEnCurso.delete(id));
     }
   }
@@ -407,11 +421,55 @@ function resolverCanje(id, nuevoEstado) {
   });
 }
 
+/* ---------- Borrar movimientos ---------- */
+// Texto de un movimiento de puntos (para la confirmación y para el aviso de Discord)
+function describirMov(m, negrita) {
+  const b = (t) => (negrita ? `**${t}**` : t);
+  const motivo = m.motivo ? ` — ${m.motivo}` : "";
+  const signo = m.tipo === "dar" ? "💗 " : "💔 ";
+  const cant = m.tipo === "dar" ? `+${m.puntos}` : `−${m.puntos}`;
+  return `${signo}${nombreDe(m.de)} → ${nombreDe(m.para)}: ${b(`${cant} puntos`)}${motivo} (${fechaCorta(m.ms)})`;
+}
+
+// Borrar = marcar el movimiento como borrado (no se elimina de la base de datos, queda en el Historial tachado).
+// Como saldo y racha se calculan a partir de los movimientos no borrados, los puntos se corrigen
+// y la racha vuelve a como estaría sin ese movimiento.
+function borrarMovimiento(id) {
+  const m = movs.find((x) => x.id === id);
+  if (!m || m.borrado || (m.tipo !== "dar" && m.tipo !== "quitar")) return;
+
+  // Si se borra un "dar", la persona no puede quedarse con menos puntos de los que ya ha gastado o reservado
+  if (m.tipo === "dar" && saldo(m.para) - m.puntos < reservados(m.para)) {
+    return toast(`${nombreDe(m.para)} ya ha usado o reservado esos puntos.`);
+  }
+
+  const antes = estadoRacha(m.para).racha;
+  const despues = estadoRacha(m.para, m.id).racha;
+  const notaRacha = antes !== despues
+    ? `La racha de ${nombreDe(m.para)} pasará de ${antes} a ${despues} día${despues === 1 ? "" : "s"}.`
+    : "";
+
+  if (!confirm(`¿Borrar este movimiento?\n\n${describirMov(m, false)}${notaRacha ? `\n\n${notaRacha}` : ""}`)) return;
+
+  updateDoc(doc(db, "movimientos", id), {
+    borrado: true, borradoPor: me.uid, borradoEn: serverTimestamp()
+  }).then(() => {
+    toast("Movimiento borrado 🗑️");
+    const texto = `🗑️ ${nombreDe(me.uid)} ha borrado un movimiento: ${describirMov(m, true)}${notaRacha ? `\n🔥 ${notaRacha}` : ""}`;
+    avisar(m.para, texto);
+    avisar(me.uid, texto);
+  }).catch(fallo);
+}
+
 // Clics en las listas (canjear / borrar), delegados porque se redibujan
 document.addEventListener("click", (e) => {
   const btn = e.target.closest("[data-accion]");
   if (!btn) return;
   const id = btn.dataset.id;
+
+  if (btn.dataset.accion === "borrar-mov") {
+    borrarMovimiento(id);
+  }
 
   if (btn.dataset.accion === "canjear") {
     const r = recs.find((x) => x.id === id);
@@ -762,35 +820,28 @@ function render() {
       </div>`).join("")
     : `<div class="vacio">Aún no has creado ninguna.</div>`;
 
-  // Historial
+  // Historial (los movimientos borrados se quedan, tachados y con quién los borró)
   const orden = [...movs].sort((a, b) => b.ms - a.ms);
   $("#lista-hist").innerHTML = orden.length
     ? orden.map((m) => {
-        if (m.tipo === "dar") {
+        if (m.tipo === "dar" || m.tipo === "quitar") {
+          const dar = m.tipo === "dar";
           const motivo = m.motivo ? ` · ${esc(m.motivo)}` : "";
+          const borrado = !!m.borrado;
+          const nota = borrado ? ` · 🗑️ Borrado por ${esc(nombreDe(m.borradoPor))}` : "";
           return `
-          <div class="item">
-            <div class="icono">💗</div>
+          <div class="item"${borrado ? ' style="opacity:.55"' : ""}>
+            <div class="icono">${dar ? "💗" : "💔"}</div>
             <div class="texto">
               <div class="titulo">${esc(nombreDe(m.de))} → ${esc(nombreDe(m.para))}</div>
-              <div class="detalle">${fechaCorta(m.ms)}${motivo}</div>
+              <div class="detalle">${fechaCorta(m.ms)}${motivo}${nota}</div>
             </div>
-            <div class="cantidad mas">+${m.puntos}</div>
-          </div>`;
-        }
-        if (m.tipo === "quitar") {
-          const motivo = m.motivo ? ` · ${esc(m.motivo)}` : "";
-          return `
-          <div class="item">
-            <div class="icono">💔</div>
-            <div class="texto">
-              <div class="titulo">${esc(nombreDe(m.de))} → ${esc(nombreDe(m.para))}</div>
-              <div class="detalle">${fechaCorta(m.ms)}${motivo}</div>
-            </div>
-            <div class="cantidad menos">−${m.puntos}</div>
+            <div class="cantidad ${dar ? "mas" : "menos"}"${borrado ? ' style="text-decoration:line-through"' : ""}>${dar ? "+" : "−"}${m.puntos}</div>
+            ${borrado ? "" : `<button class="boton chico peligro" data-accion="borrar-mov" data-id="${m.id}">Borrar</button>`}
           </div>`;
         }
         if (m.tipo === "bonus") {
+          if (!m.puntos || m.borrado) return ""; // bonus que se quedó en 0 tras corregir un movimiento
           return `
           <div class="item">
             <div class="icono">🔥</div>
