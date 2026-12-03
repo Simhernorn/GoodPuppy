@@ -7,6 +7,7 @@ import {
   runTransaction, onSnapshot, serverTimestamp
 } from "https://www.gstatic.com/firebasejs/10.14.1/firebase-firestore.js";
 import { firebaseConfig } from "./firebase-config.js";
+import { festejar, revisarRecibidos } from "./festejo.js";
 
 const app = initializeApp(firebaseConfig);
 const auth = getAuth(app);
@@ -291,6 +292,7 @@ function usarComodin(id) {
     de: me.uid, para: v.de, estado: "pendiente", fecha: serverTimestamp()
   }).catch(fallo);
   toast("Vale pendiente ⏳");
+  festejar();
   avisar(v.de, `🎉 ${nombreDe(me.uid)} ha usado su **${v.nombre}** para **${r.nombre}**. Queda pendiente hasta que la marques como cumplida ⏳`);
 }
 
@@ -391,6 +393,7 @@ onAuthStateChanged(auth, async (user) => {
       return { id: d.id, ...data, ms: data.fecha?.toMillis?.() ?? Date.now() };
     });
     listoMovs = true;
+    revisarRecibidos(movs, me.uid);
     render();
     revisarBonus();
   }, fallo));
@@ -713,6 +716,38 @@ function borrarMovimiento(id) {
   }).catch(fallo);
 }
 
+/* ---------- Reacciones del historial ---------- */
+// Reacciona quien NO hizo el movimiento (en bonus y sorpresas, quien no lo recibió)
+const puedeReaccionar = (m) => !m.borrado && (m.de || m.para) !== me.uid;
+
+function conReaccion(m, html) {
+  if (!html) return "";
+  const texto = m.reaccion
+    ? `<div class="reaccion">${esc(nombreDe(m.reaccionDe))}: ${esc(m.reaccion)}</div>`
+    : "";
+  const boton = puedeReaccionar(m)
+    ? `<button class="enlace btn-reaccion" data-accion="reaccionar" data-id="${m.id}">${m.reaccion ? "Cambiar reacción" : "😊 Reaccionar"}</button>`
+    : "";
+  return `<div class="mov">${html}${texto}${boton}</div>`;
+}
+
+function reaccionar(id) {
+  const m = movs.find((x) => x.id === id);
+  if (!m || !puedeReaccionar(m)) return;
+  const entrada = prompt("Responde con un emoji o una frase corta (ej.: gracias 💗). Vacío = quitar.", m.reaccion || "");
+  if (entrada === null) return;
+  const reaccion = entrada.trim().slice(0, 60);
+  if (reaccion === (m.reaccion || "")) return;
+
+  updateDoc(doc(db, "movimientos", id), { reaccion, reaccionDe: me.uid }).then(() => {
+    toast(reaccion ? "Reacción enviada 💬" : "Reacción quitada");
+    const pid = parejaId();
+    if (!reaccion || !pid) return;
+    const sobre = m.motivo ? ` (${m.motivo})` : "";
+    avisar(pid, `💬 ${nombreDe(me.uid)} ha reaccionado a un movimiento del historial${sobre}: ${reaccion}`);
+  }).catch(fallo);
+}
+
 // Clics en las listas (canjear / borrar), delegados porque se redibujan
 document.addEventListener("click", (e) => {
   const btn = e.target.closest("[data-accion]");
@@ -721,6 +756,10 @@ document.addEventListener("click", (e) => {
 
   if (btn.dataset.accion === "borrar-mov") {
     borrarMovimiento(id);
+  }
+
+  if (btn.dataset.accion === "reaccionar") {
+    reaccionar(id);
   }
 
   if (btn.dataset.accion === "aceptar-sug") {
@@ -749,6 +788,7 @@ document.addEventListener("click", (e) => {
       de: me.uid, para: r.creadaPor, estado: "pendiente", fecha: serverTimestamp()
     }).catch(fallo);
     toast("Canje pendiente ⏳");
+    festejar();
     avisar(r.creadaPor, `🎁 ${nombreDe(me.uid)} ha canjeado **${r.nombre}** (${r.coste} puntos). Queda pendiente hasta que la marques como cumplida ⏳`);
   }
 
@@ -812,6 +852,7 @@ document.addEventListener("click", (e) => {
       de: me.uid, para: v.de, estado: "pendiente", fecha: serverTimestamp()
     }).catch(fallo);
     toast("Vale pendiente ⏳");
+    festejar();
     avisar(v.de, `🎟️ ${nombreDe(me.uid)} ha usado un vale de **${nombre}**. Queda pendiente hasta que la marques como cumplida ⏳`);
   }
 
@@ -1152,7 +1193,7 @@ function render() {
   // Historial (los movimientos borrados se quedan, tachados y con quién los borró)
   const orden = [...movs].sort((a, b) => b.ms - a.ms);
   $("#lista-hist").innerHTML = orden.length
-    ? orden.map((m) => {
+    ? orden.map((m) => conReaccion(m, (() => {
         if (m.tipo === "dar" || m.tipo === "quitar") {
           const dar = m.tipo === "dar";
           const motivo = m.motivo ? ` · ${esc(m.motivo)}` : "";
@@ -1223,7 +1264,7 @@ function render() {
           </div>
           <div class="cantidad menos">−${m.puntos}</div>
         </div>`;
-      }).join("")
+      })())).join("")
     : `<div class="vacio">Aquí aparecerá todo lo que hagáis.</div>`;
 }
 

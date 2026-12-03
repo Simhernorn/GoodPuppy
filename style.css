@@ -319,3 +319,28 @@ input:focus { outline: 2px solid var(--rosa); border-color: transparent; }
   text-align: center;
 }
 .toast.visible { opacity: 1; transform: translateX(-50%) translateY(0); }
+
+.mov { margin-bottom: 10px; }
+.mov .item { margin-bottom: 4px; }
+.reaccion {
+  width: fit-content;
+  max-width: 100%;
+  margin-left: 14px;
+  padding: 6px 12px;
+  border-radius: 12px;
+  background: var(--rosa-suave);
+  color: var(--aviso-texto);
+  font-size: 14px;
+  overflow-wrap: anywhere;
+}
+.btn-reaccion { margin-left: 10px; font-size: 13px; }
+
+.confeti {
+  position: fixed;
+  top: -14px;
+  width: 8px;
+  height: 14px;
+  border-radius: 2px;
+  z-index: 70;
+  pointer-events: none;
+}
