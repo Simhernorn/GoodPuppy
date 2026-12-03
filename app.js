@@ -47,6 +47,7 @@ let movs = [];          // movimientos (dar / quitar / canje / vale / vale_canje
 let recs = [];          // recompensas
 let vales = [];         // vales (un documento por vale)
 let canjes = [];        // canjes (pendiente / cumplido / cancelado)
+let sugerencias = [];   // sugerencias de recompensas (pendiente / aceptada / rechazada)
 let rachasInicio = null; // día (AAAA-MM-DD) desde el que cuentan las rachas (config/rachas)
 let listoMovs = false;  // ya se han cargado los movimientos de la base de datos
 let editandoId = null;  // recompensa que se está editando
@@ -215,7 +216,8 @@ onAuthStateChanged(auth, async (user) => {
   creandoInicio = false;
 
   if (!user) {
-    me = null; users = {}; movs = []; recs = []; vales = []; canjes = [];
+    me = null; users = {}; movs = []; recs = []; vales = []; canjes = []; sugerencias = [];
+    cerrarFormSugerencia();
     mostrarPantalla("login");
     return;
   }
@@ -279,10 +281,20 @@ onAuthStateChanged(auth, async (user) => {
     });
     render();
   }, fallo));
+
+  unsubs.push(onSnapshot(collection(db, "sugerencias"), (s) => {
+    sugerencias = s.docs.map((d) => {
+      const data = d.data({ serverTimestamps: "estimate" });
+      return { id: d.id, ...data, ms: data.fecha?.toMillis?.() ?? Date.now() };
+    });
+    render();
+  }, fallo));
 });
 
 /* ---------- Navegación ---------- */
-const titulos = { inicio: "Inicio", recompensas: "Recompensas", historial: "Historial", rachas: "Rachas" };
+const titulos = {
+  inicio: "Inicio", recompensas: "Recompensas", sugerencias: "Sugerencias", historial: "Historial", rachas: "Rachas"
+};
 
 document.querySelectorAll(".tab").forEach((btn) => {
   btn.addEventListener("click", () => {
@@ -390,6 +402,105 @@ $("#form-rec").addEventListener("submit", (e) => {
   toast("Recompensa añadida 🎁");
 });
 
+/* ---------- Sugerencias de recompensas ---------- */
+// Cada uno sugiere recompensas que le gustaría recibir. Si el otro la acepta, pasa a ser
+// una recompensa que él ofrece ("Las que ofreces") a quien la sugirió.
+function cerrarFormSugerencia() {
+  $("#form-sug").reset();
+  $("#form-sug").classList.add("oculto");
+  $("#btn-sugerir").classList.remove("oculto");
+}
+
+$("#btn-sugerir").addEventListener("click", () => {
+  if (!parejaId()) return toast("Tu pareja todavía no ha entrado en la app.");
+  $("#btn-sugerir").classList.add("oculto");
+  $("#form-sug").classList.remove("oculto");
+  $("#sug-nombre").focus();
+});
+
+$("#btn-cancelar-sug").addEventListener("click", cerrarFormSugerencia);
+
+$("#form-sug").addEventListener("submit", (e) => {
+  e.preventDefault();
+  const pid = parejaId();
+  if (!pid) return toast("Tu pareja todavía no ha entrado en la app.");
+
+  const nombre = $("#sug-nombre").value.trim().slice(0, 80);
+  const coste = parseInt($("#sug-coste").value, 10);
+  if (!nombre || !(coste >= 1 && coste <= 10000)) return toast("Revisa el nombre y el coste.");
+
+  addDoc(collection(db, "sugerencias"), {
+    nombre, coste, de: me.uid, para: pid, estado: "pendiente", fecha: serverTimestamp()
+  }).catch(fallo);
+
+  cerrarFormSugerencia();
+  toast("Sugerencia enviada 💡");
+  avisar(pid, `💡 ${nombreDe(me.uid)} te ha sugerido la recompensa **${nombre}** (${coste} puntos). Acéptala o recházala en Sugerencias`);
+});
+
+// Acepta o rechaza una sugerencia pendiente. Se hace en una transacción para que
+// no se pueda resolver dos veces (ni crear la recompensa duplicada).
+// Al aceptar, la recompensa se crea en la misma transacción.
+// Devuelve los datos de la sugerencia, o null si ya no estaba pendiente.
+function resolverSugerencia(id, nuevoEstado, { coste, motivo } = {}) {
+  const ref = doc(db, "sugerencias", id);
+  return runTransaction(db, async (tx) => {
+    const snap = await tx.get(ref);
+    if (!snap.exists() || snap.data().estado !== "pendiente") return null;
+    const s = snap.data();
+    const cambios = { estado: nuevoEstado, resuelta: serverTimestamp() };
+
+    if (nuevoEstado === "aceptada") {
+      const recRef = doc(collection(db, "recompensas"));
+      tx.set(recRef, {
+        nombre: s.nombre, coste, creadaPor: s.para, paraUid: s.de, fecha: serverTimestamp()
+      });
+      cambios.recompensaId = recRef.id;
+      cambios.costeFinal = coste;
+    } else {
+      cambios.motivoRechazo = motivo;
+    }
+
+    tx.update(ref, cambios);
+    return s;
+  });
+}
+
+function aceptarSugerencia(id) {
+  const s = sugerencias.find((x) => x.id === id);
+  if (!s || s.estado !== "pendiente" || s.para !== me.uid) return;
+
+  const entrada = prompt(
+    `Vas a aceptar "${s.nombre}". ¿Cuántos puntos costará?\n\n${nombreDe(s.de)} propone ${s.coste}.`,
+    String(s.coste)
+  );
+  if (entrada === null) return;
+  const coste = Number(entrada.trim());
+  if (!(Number.isInteger(coste) && coste >= 1 && coste <= 10000)) return toast("Pon un coste entre 1 y 10000.");
+
+  resolverSugerencia(id, "aceptada", { coste }).then((res) => {
+    if (!res) return toast("Esta sugerencia ya no estaba pendiente.");
+    toast("Sugerencia aceptada ✅");
+    const cambio = coste !== res.coste ? `, propusiste ${res.coste}` : "";
+    avisar(res.de, `✅ ${nombreDe(me.uid)} ha aceptado tu sugerencia **${res.nombre}** (${coste} puntos${cambio}). Ya la puedes canjear en Recompensas`);
+  }).catch(fallo);
+}
+
+function rechazarSugerencia(id) {
+  const s = sugerencias.find((x) => x.id === id);
+  if (!s || s.estado !== "pendiente" || s.para !== me.uid) return;
+
+  const entrada = prompt(`Rechazar "${s.nombre}".\n\nMotivo del rechazo (opcional):`, "");
+  if (entrada === null) return;
+  const motivo = entrada.trim().slice(0, 200);
+
+  resolverSugerencia(id, "rechazada", { motivo }).then((res) => {
+    if (!res) return toast("Esta sugerencia ya no estaba pendiente.");
+    toast("Sugerencia rechazada");
+    avisar(res.de, `❌ ${nombreDe(me.uid)} ha rechazado tu sugerencia **${res.nombre}**${motivo ? `\nMotivo: ${motivo}` : ""}`);
+  }).catch(fallo);
+}
+
 /* ---------- Canjes pendientes ---------- */
 // Cierra un canje pendiente como "cumplido" o "cancelado".
 // Se hace en una transacción para que, si los dos pulsan a la vez
@@ -426,7 +537,7 @@ function resolverCanje(id, nuevoEstado) {
 function describirMov(m, negrita) {
   const b = (t) => (negrita ? `**${t}**` : t);
   const motivo = m.motivo ? ` — ${m.motivo}` : "";
-  const signo = m.tipo === "dar" ? "💗 " : "💔 ";
+  const signo = m.tipo === "dar" ? `${m.tipo === "dar" ? "💗" : ""} ` : "💔 ";
   const cant = m.tipo === "dar" ? `+${m.puntos}` : `−${m.puntos}`;
   return `${signo}${nombreDe(m.de)} → ${nombreDe(m.para)}: ${b(`${cant} puntos`)}${motivo} (${fechaCorta(m.ms)})`;
 }
@@ -469,6 +580,14 @@ document.addEventListener("click", (e) => {
 
   if (btn.dataset.accion === "borrar-mov") {
     borrarMovimiento(id);
+  }
+
+  if (btn.dataset.accion === "aceptar-sug") {
+    aceptarSugerencia(id);
+  }
+
+  if (btn.dataset.accion === "rechazar-sug") {
+    rechazarSugerencia(id);
   }
 
   if (btn.dataset.accion === "canjear") {
@@ -703,6 +822,55 @@ function renderRachas(pid) {
   $("#lista-rachas").innerHTML = filas;
 }
 
+// Las pendientes primero y, dentro de cada grupo, las más recientes arriba
+function renderSugerencias(pid) {
+  const ordenar = (lista) => lista.sort((a, b) =>
+    (b.estado === "pendiente") - (a.estado === "pendiente") || b.ms - a.ms);
+  const iconos = { pendiente: "⏳", aceptada: "✅", rechazada: "❌" };
+
+  const fila = (s, recibida) => {
+    const porResponder = recibida && s.estado === "pendiente";
+    const coste = s.estado === "aceptada" ? s.costeFinal : s.coste;
+    let estado;
+    if (s.estado === "aceptada") estado = "Aceptada";
+    else if (s.estado === "rechazada") estado = "Rechazada";
+    else estado = recibida ? "Esperando tu respuesta" : `Esperando a ${esc(nombreDe(s.para))}`;
+    const motivo = s.estado === "rechazada" && s.motivoRechazo
+      ? `<div class="detalle">Motivo: ${esc(s.motivoRechazo)}</div>`
+      : "";
+    const botones = porResponder
+      ? `<div class="botones">
+          <button class="boton chico" data-accion="aceptar-sug" data-id="${s.id}">Aceptar</button>
+          <button class="boton chico peligro" data-accion="rechazar-sug" data-id="${s.id}">Rechazar</button>
+        </div>`
+      : "";
+    return `
+      <div class="item col">
+        <div class="fila">
+          <div class="icono">${iconos[s.estado] || "💡"}</div>
+          <div class="texto">
+            <div class="titulo">${esc(s.nombre)}</div>
+            <div class="detalle">${estado} · ${fechaCorta(s.ms)}</div>
+            ${motivo}
+          </div>
+          <div class="coste">${esc(coste)}</div>
+        </div>
+        ${botones}
+      </div>`;
+  };
+
+  const recibidas = ordenar(sugerencias.filter((s) => s.para === me.uid));
+  const enviadas = ordenar(sugerencias.filter((s) => s.de === me.uid));
+
+  $("#titulo-sug-recibidas").textContent = `Te ha sugerido ${pid ? nombreDe(pid) : "tu pareja"}`;
+  $("#lista-sug-recibidas").innerHTML = recibidas.length
+    ? recibidas.map((s) => fila(s, true)).join("")
+    : `<div class="vacio">Todavía no te han sugerido nada.</div>`;
+  $("#lista-sug-enviadas").innerHTML = enviadas.length
+    ? enviadas.map((s) => fila(s, false)).join("")
+    : `<div class="vacio">Aún no has sugerido ninguna.</div>`;
+}
+
 function render() {
   if (!me) return;
   const pid = parejaId();
@@ -732,6 +900,9 @@ function render() {
 
   // Rachas
   renderRachas(pid);
+
+  // Sugerencias
+  renderSugerencias(pid);
 
   // Canjes pendientes en los que participo (los míos para cancelar, los que me piden para cumplir)
   const misPendientes = pendientes()

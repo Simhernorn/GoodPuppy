@@ -29,7 +29,7 @@ App móvil para dos personas (pareja): cada uno puede darle puntos al otro por d
      }
    }
    ```
-   Los UID se copian de la tabla de Authentication → Usuarios. La regla comodín cubre todas las colecciones, incluidas las que se añadan en el futuro (como `canjes` y `config`), así que no hay que tocar las reglas.
+   Los UID se copian de la tabla de Authentication → Usuarios. La regla comodín cubre todas las colecciones, incluidas las que se añadan en el futuro (como `canjes`, `config` y `sugerencias`), así que no hay que tocar las reglas.
 6. **Sobre `firebase-config.js` público:** la `apiKey` de Firebase para web no es un secreto (solo identifica el proyecto), así que puede estar en el repositorio. Lo que protege los datos son las reglas y la autenticación. Lo que **nunca** debe subirse son archivos de cuenta de servicio (`.json` con `private_key`), `.env` con claves o tokens.
 7. **Mejoras opcionales de seguridad:** restringir la API key al dominio de GitHub Pages en Google Cloud Console (restricciones de aplicación → referentes HTTP) y, si la consola lo permite, desactivar el registro de cuentas nuevas.
 
@@ -40,20 +40,29 @@ Los puntos **no se guardan como un número**: cada acción es un documento y el 
 |---|---|
 | `users` | Un documento por persona: `nombre`, `email` y `webhook` (URL de Discord donde recibe los avisos). |
 | `movimientos` | Historial. Campo `tipo`: `dar` (suma al otro), `quitar` (resta al otro), `canje` (resta a quien canjea), `vale` (se entrega un vale), `vale_canje` (se usa un vale) y `bonus` (suma a quien tiene racha). `vale` y `vale_canje` no afectan al saldo. Los `canje` y `vale_canje` **solo se crean cuando el canje se marca como cumplido**. Los `bonus` tienen un id fijo `bonus_<uid>_<día>` (guardan `porcentaje`, `racha` y `dia`) para que nunca se creen dos veces. Un movimiento borrado **no se elimina**: se marca con `borrado: true`, `borradoPor` y `borradoEn`, y deja de contar para saldo, racha y bonus. |
-| `recompensas` | `nombre`, `coste`, `creadaPor` y `paraUid`. Cada uno crea las recompensas que ofrece al otro. |
+| `recompensas` | `nombre`, `coste`, `creadaPor` y `paraUid`. Cada uno crea las recompensas que ofrece al otro (a mano o aceptando una sugerencia). |
 | `vales` | Un documento por vale: `recompensaId`, `nombre`, `de`, `para`. Al marcar como cumplido un canje con vale se borra su documento. |
 | `canjes` | Un documento por canje: `recompensaId`, `nombre`, `coste`, `metodo` (`puntos` o `vale`), `valeId` (solo si es con vale), `de` (quien canjea), `para` (quien ofrece), `estado` (`pendiente`, `cumplido` o `cancelado`), `fecha` y `resuelta`. Se guardan en la base de datos, así que no se pierden si cambias de móvil. |
+| `sugerencias` | Un documento por sugerencia: `nombre`, `coste` (el propuesto), `de` (quien sugiere), `para` (quien responde), `estado` (`pendiente`, `aceptada` o `rechazada`), `fecha` y `resuelta`. Si se acepta: `recompensaId` y `costeFinal`. Si se rechaza: `motivoRechazo` (puede estar vacío). |
 | `config` | Documento `rachas` con `inicio` (día AAAA-MM-DD desde el que cuentan las rachas). Lo crea la app sola la primera vez. |
 
 ## 4. Funcionalidades implementadas
 - **Login** con email y contraseña (solo vuestras dos cuentas).
-- **Barra inferior:** Inicio (izquierda), menú ☰ (centro) y Recompensas (derecha). El menú ☰ contiene el resto de secciones: **Rachas** e **Historial**. Para añadir una sección nueva: botón `.tab` con su `data-tab` en `#menu` de `index.html`, su `<section id="vista-…">` y su título en `titulos` de `app.js`.
+- **Barra inferior:** Inicio (izquierda), menú ☰ (centro) y Recompensas (derecha). El menú ☰ contiene el resto de secciones: **Sugerencias**, **Rachas** e **Historial**. Para añadir una sección nueva: botón `.tab` con su `data-tab` en `#menu` de `index.html`, su `<section id="vista-…">` y su título en `titulos` de `app.js`.
 - **Inicio:** saldo de cada uno y formulario para **dar o quitar puntos** (selector Dar/Quitar, botones rápidos +1/+5/+10/+20, cantidad libre y motivo). Quitar no deja el saldo por debajo de 0.
 - **Recompensas:**
   - Cada uno crea las que ofrece al otro y el otro las **canjea con sus puntos**.
   - **Editar** nombre y coste de las recompensas propias.
   - **Vales:** quien ofrece una recompensa puede dar vales de ella (de 1 a 10). El otro los ve en "Mis vales", agrupados por recompensa, y cada vale permite canjearla **gratis** una vez.
   - Si se borra una recompensa, los vales ya entregados siguen siendo válidos.
+- **Sugerencias de recompensas** (sección "Sugerencias" del menú ☰):
+  - El botón **"Sugerir recompensa"**, arriba de la sección, abre un formulario con el nombre y el coste que se propone. La sugerencia es de algo que quien la envía **quiere poder canjear**.
+  - La sección muestra dos listas: las que **te han sugerido** y las que **has sugerido**, con su estado (pendiente, aceptada o rechazada). Las pendientes salen primero.
+  - Solo quien la recibe puede **aceptarla o rechazarla**.
+  - **Aceptar:** pide confirmar el coste (viene relleno con el propuesto y se puede cambiar). La recompensa se añade a "Las que ofreces" de quien acepta, así que quien la sugirió la ve en "Para canjear".
+  - **Rechazar:** se puede escribir un motivo (opcional, máx. 200 caracteres), que se envía por Discord y se ve en la lista.
+  - Aceptar y rechazar usan una transacción, así que una sugerencia no se puede resolver dos veces ni crear la recompensa duplicada.
+  - **Avisos por Discord:** al sugerir (a quien la recibe) y al aceptar o rechazar (a quien la sugirió).
 - **Estado del canje (pendiente / cumplido / cancelado):**
   - Al canjear una recompensa (con puntos o con vale) queda **pendiente** hasta que quien la ofrece la marque como **cumplida**. Los pendientes se ven en la sección "Pendientes ⏳" de la pestaña Recompensas.
   - **No se quitan ni los puntos ni el vale hasta que se marca como cumplida.** Mientras tanto los puntos de un canje pendiente quedan *reservados*: no se pueden gastar en otra recompensa, aunque el saldo que se ve no cambia.
@@ -76,7 +85,7 @@ Los puntos **no se guardan como un número**: cada acción es un documento y el 
   - Si el movimiento borrado afectaba a un bonus de un día ya cerrado, ese bonus se corrige solo.
   - De momento solo se pueden borrar `dar` y `quitar` (no canjes, vales ni bonus).
 - **Historial** de todo lo que ha pasado: puntos dados, quitados (y los borrados, tachados), canjes cumplidos, vales y bonus de racha.
-- **Avisos por Discord:** cada uno tiene un canal con su propio webhook, pegado en Inicio → "Avisos de Discord" (se guarda en `users`). Se envía aviso cuando alguien da o quita puntos, da un vale, canjea una recompensa (queda pendiente), la marca como cumplida, cancela el canje (a los dos), rompe una racha (a los dos) o borra un movimiento (a los dos). Se usa `mode: "no-cors"` porque Discord no devuelve cabeceras CORS: el mensaje llega, pero la app no recibe confirmación. Si el móvil de quien actúa no tiene internet, los datos se sincronizan después pero el aviso se pierde.
+- **Avisos por Discord:** cada uno tiene un canal con su propio webhook, pegado en Inicio → "Avisos de Discord" (se guarda en `users`). Se envía aviso cuando alguien da o quita puntos, da un vale, canjea una recompensa (queda pendiente), la marca como cumplida, cancela el canje (a los dos), sugiere una recompensa, acepta o rechaza una sugerencia, rompe una racha (a los dos) o borra un movimiento (a los dos). Se usa `mode: "no-cors"` porque Discord no devuelve cabeceras CORS: el mensaje llega, pero la app no recibe confirmación. Si el móvil de quien actúa no tiene internet, los datos se sincronizan después pero el aviso se pierde.
 - **Tema claro / oscuro / automático** (sigue al sistema por defecto), guardado por dispositivo.
 - **PWA instalable:** `manifest.json`, iconos y un service worker "primero red" (siempre intenta cargar la versión nueva y usa la copia guardada si no hay conexión).
 
@@ -85,7 +94,7 @@ Los puntos **no se guardan como un número**: cada acción es un documento y el 
 |---|---|
 | `index.html` | Estructura de las pantallas y menú ☰. |
 | `style.css` | Estilos y colores de los dos temas. |
-| `app.js` | Toda la lógica (login, Firestore, vales, canjes pendientes, rachas y bonus, borrado de movimientos, avisos, tema). |
+| `app.js` | Toda la lógica (login, Firestore, vales, canjes pendientes, sugerencias, rachas y bonus, borrado de movimientos, avisos, tema). |
 | `firebase-config.js` | Configuración de tu proyecto de Firebase. |
 | `manifest.json` | Nombre e iconos de la PWA. |
 | `sw.js` | Service worker. |
@@ -101,16 +110,17 @@ Los puntos **no se guardan como un número**: cada acción es un documento y el 
 - **Si la web no refleja un cambio:** comprobar que el despliegue terminó (pestaña Actions), probar en ventana de incógnito y, si hace falta, limpiar los datos del sitio.
 
 ## 7. Empezar de cero (borrar datos de prueba)
-En la consola de Firebase → Firestore Database → Datos, eliminar la colección `movimientos` pone los saldos y las rachas a 0 y vacía el historial. Si también se quieren quitar los vales, las recompensas y los canjes, hay que eliminar `vales`, `recompensas` y `canjes`. Para que las rachas empiecen otra vez desde hoy, eliminar también el documento `config/rachas` (se vuelve a crear solo). **No** hay que borrar `users`, porque contiene los nombres y los webhooks de Discord.
+En la consola de Firebase → Firestore Database → Datos, eliminar la colección `movimientos` pone los saldos y las rachas a 0 y vacía el historial. Si también se quieren quitar los vales, las recompensas, los canjes y las sugerencias, hay que eliminar `vales`, `recompensas`, `canjes` y `sugerencias`. Para que las rachas empiecen otra vez desde hoy, eliminar también el documento `config/rachas` (se vuelve a crear solo). **No** hay que borrar `users`, porque contiene los nombres y los webhooks de Discord.
 
 ## 8. Limitaciones conocidas
 - Entre vosotros hay confianza total: las reglas dejan que cualquiera de los dos edite cualquier dato (incluido borrar movimientos del otro).
 - Las notificaciones push reales y los recordatorios programados necesitarían un servidor (plan Blaze de Firebase, que pide tarjeta), por eso se optó por Discord.
 - **El bonus de racha no se suma exactamente a medianoche:** sin servidor, se apunta la primera vez que alguno de los dos abre la app (o la tiene abierta) después de que termine el día. El saldo queda igual, pero puede aparecer unas horas más tarde.
-- Sin conexión, la app abre pero no sincroniza hasta que vuelva internet. Marcar como cumplido o cancelar un canje, y apuntar un bonus, necesitan conexión (usan una transacción).
+- Sin conexión, la app abre pero no sincroniza hasta que vuelva internet. Marcar como cumplido o cancelar un canje, aceptar o rechazar una sugerencia y apuntar un bonus necesitan conexión (usan una transacción).
 - Los canjes cancelados se guardan en `canjes` con estado `cancelado`, pero de momento no aparecen en el Historial.
+- Las sugerencias no aparecen en el Historial y, de momento, no se pueden editar, retirar ni borrar desde la app.
 - Las rachas solo cuentan desde el día en que se creó `config/rachas`; lo anterior no genera racha ni bonus.
 - Un movimiento borrado no se puede restaurar desde la app (sigue en la base de datos con `borrado: true`).
 
 ## 9. Siguientes pasos
-Ver `TODO.md`. Las ideas con más prioridad son los motivos rápidos (el canje pendiente / cumplido, las rachas y el borrado de movimientos ya están hechos).
+Ver `TODO.md`. Las ideas con más prioridad son los motivos rápidos (el canje pendiente / cumplido, las rachas, el borrado de movimientos y las sugerencias de recompensas ya están hechos).

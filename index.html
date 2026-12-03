@@ -102,6 +102,25 @@
         </form>
       </section>
 
+      <!-- SUGERENCIAS -->
+      <section id="vista-sugerencias" class="vista oculto">
+        <button type="button" id="btn-sugerir" class="boton" style="width:100%;margin-bottom:16px">Sugerir recompensa</button>
+
+        <form id="form-sug" class="tarjeta formulario oculto">
+          <h2>Sugerir recompensa</h2>
+          <input id="sug-nombre" type="text" maxlength="80" placeholder="¿Qué te gustaría poder canjear?" required>
+          <input id="sug-coste" type="number" min="1" max="10000" step="1" inputmode="numeric" placeholder="Coste que propones (puntos)" required>
+          <button type="submit" class="boton">Enviar sugerencia</button>
+          <button type="button" id="btn-cancelar-sug" class="boton neutro">Cancelar</button>
+        </form>
+
+        <h2 class="subtitulo" id="titulo-sug-recibidas">Te han sugerido</h2>
+        <div id="lista-sug-recibidas" class="lista"></div>
+
+        <h2 class="subtitulo">Has sugerido</h2>
+        <div id="lista-sug-enviadas" class="lista"></div>
+      </section>
+
       <!-- HISTORIAL -->
       <section id="vista-historial" class="vista oculto">
         <div id="lista-hist" class="lista"></div>
@@ -125,6 +144,7 @@
          Cada sección nueva = un botón .tab con su data-tab, igual que Historial. -->
     <div id="menu-fondo" class="menu-fondo oculto"></div>
     <div id="menu" class="menu oculto">
+      <button type="button" class="tab menu-item" data-tab="sugerencias"><span>💡</span>Sugerencias</button>
       <button type="button" class="tab menu-item" data-tab="rachas"><span>🔥</span>Rachas</button>
       <button type="button" class="tab menu-item" data-tab="historial"><span>🕑</span>Historial</button>
     </div>
