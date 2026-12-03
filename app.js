@@ -8,6 +8,7 @@ import {
 } from "https://www.gstatic.com/firebasejs/10.14.1/firebase-firestore.js";
 import { firebaseConfig } from "./firebase-config.js";
 import { festejar, revisarRecibidos } from "./festejo.js";
+import { escucharApuestas, renderApuestas, enApuestas } from "./apuestas.js";
 
 const app = initializeApp(firebaseConfig);
 const auth = getAuth(app);
@@ -70,6 +71,8 @@ function saldo(uid) {
     if (m.tipo === "bonus" && m.para === uid) total += m.puntos;
     if (m.tipo === "canje" && m.de === uid) total -= m.puntos;
     if (m.tipo === "quitar" && m.para === uid) total -= m.puntos;
+    if (m.tipo === "apuesta" && m.para === uid) total += m.puntos;
+    if (m.tipo === "apuesta" && m.de === uid) total -= m.puntos;
   }
   return total;
 }
@@ -83,7 +86,7 @@ const pendienteDe = (recompensaId) => pendientes().find((c) => c.recompensaId ==
 const reservados = (uid) =>
   pendientes()
     .filter((c) => c.metodo === "puntos" && c.de === uid)
-    .reduce((t, c) => t + c.coste, 0);
+    .reduce((t, c) => t + c.coste, 0) + enApuestas(uid);
 
 function fallo(e) {
   console.error(e);
@@ -433,11 +436,17 @@ onAuthStateChanged(auth, async (user) => {
     });
     render();
   }, fallo));
+
+  unsubs.push(escucharApuestas({
+    db, me: () => me?.uid, pid: parejaId, nombreDe, saldo, reservados,
+    avisar, toast, fallo, esc, fechaCorta, render
+  }));
 });
 
 /* ---------- Navegación ---------- */
 const titulos = {
-  inicio: "Inicio", recompensas: "Recompensas", sugerencias: "Sugerencias", historial: "Historial", rachas: "Rachas"
+  inicio: "Inicio", recompensas: "Recompensas", sugerencias: "Sugerencias", historial: "Historial",
+  rachas: "Rachas", apuestas: "Apuestas", ajustes: "Ajustes"
 };
 
 document.querySelectorAll(".tab").forEach((btn) => {
@@ -481,8 +490,8 @@ $("#form-dar").addEventListener("submit", (e) => {
   const puntos = parseInt($("#dar-cantidad").value, 10);
   if (!(puntos >= 1 && puntos <= 1000)) return toast("Pon una cantidad entre 1 y 1000.");
 
-  if (modo === "quitar" && saldo(pid) < puntos) {
-    return toast(`${nombreDe(pid)} solo tiene ${saldo(pid)} puntos.`);
+  if (modo === "quitar" && saldo(pid) - enApuestas(pid) < puntos) {
+    return toast(`${nombreDe(pid)} solo tiene ${saldo(pid) - enApuestas(pid)} puntos que se puedan quitar.`);
   }
 
   // Racha que perdería la pareja si le quitan puntos (se mira antes de guardar el movimiento)
@@ -1090,6 +1099,9 @@ function render() {
   // Sugerencias
   renderSugerencias(pid);
 
+  // Apuestas
+  renderApuestas();
+
   // Canjes pendientes en los que participo (los míos para cancelar, los que me piden para cumplir)
   const misPendientes = pendientes()
     .filter((c) => c.de === me.uid || c.para === me.uid)
@@ -1208,6 +1220,17 @@ function render() {
             </div>
             <div class="cantidad ${dar ? "mas" : "menos"}"${borrado ? ' style="text-decoration:line-through"' : ""}>${dar ? "+" : "−"}${m.puntos}</div>
             ${borrado ? "" : `<button class="boton chico peligro" data-accion="borrar-mov" data-id="${m.id}">Borrar</button>`}
+          </div>`;
+        }
+        if (m.tipo === "apuesta") {
+          return `
+          <div class="item">
+            <div class="icono">🎲</div>
+            <div class="texto">
+              <div class="titulo">${m.empate ? "Empate" : `${esc(nombreDe(m.para))} ganó a ${esc(nombreDe(m.de))}`}</div>
+              <div class="detalle">${fechaCorta(m.ms)} · Apuesta: ${esc(m.motivo)}</div>
+            </div>
+            <div class="cantidad mas">${m.empate ? "=" : `+${m.puntos}`}</div>
           </div>`;
         }
         if (m.tipo === "bonus") {

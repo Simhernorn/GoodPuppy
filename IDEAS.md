@@ -9,16 +9,6 @@ Los dos apuestan puntos a algo (quién gana una partida, quién tiene razón en 
 - Al terminar se marca quién ha ganado y se transfieren los puntos.
 - Convendría comprobar que los dos tienen saldo suficiente antes de aceptar, y que quede registrada en el historial.
 
-## 2. Confeti y vibración (fácil)
-Al recibir puntos, canjear una recompensa o usar un vale, la app lanza una animación de confeti y una vibración corta en el móvil.
-- La vibración usa `navigator.vibrate`, que funciona en Android. En iPhone no está disponible, así que ahí solo se vería el confeti.
-- Se podría poder desactivar desde los ajustes.
-
-## 3. Reacciones y mensajes (fácil)
-Poder responder con un emoji o con una frase corta a cada movimiento del historial (por ejemplo "gracias 💗").
-- Cada movimiento podría guardar una reacción de la otra persona.
-- Se podría avisar por Discord cuando alguien reacciona.
-
 ## 5. Cuenta atrás (fácil)
 Días que faltan hasta una fecha importante (aniversario, cumpleaños, un viaje) mostrados en el Inicio.
 - Se podrían tener varias fechas, cada una con su nombre.
@@ -136,6 +126,16 @@ Para no tener todo en el Inicio, añadimos una pagina de ajustes donde se puedan
 
 
 ## DONE
+
+## 2. Confeti y vibración (fácil)
+Al recibir puntos, canjear una recompensa o usar un vale, la app lanza una animación de confeti y una vibración corta en el móvil.
+- La vibración usa `navigator.vibrate`, que funciona en Android. En iPhone no está disponible, así que ahí solo se vería el confeti.
+- Se podría poder desactivar desde los ajustes.
+
+## 3. Reacciones y mensajes (fácil)
+Poder responder con un emoji o con una frase corta a cada movimiento del historial (por ejemplo "gracias 💗").
+- Cada movimiento podría guardar una reacción de la otra persona.
+- Se podría avisar por Discord cuando alguien reacciona.
 
 ## 4. Mensaje del día (fácil)
 Una nota que uno deja y el otro ve en el Inicio al abrir la app.

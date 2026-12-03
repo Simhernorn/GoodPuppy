@@ -216,7 +216,16 @@ input:focus { outline: 2px solid var(--rosa); border-color: transparent; }
   padding: 6px 4px;
   cursor: pointer;
 }
-.ajustes { display: flex; justify-content: space-between; flex-wrap: wrap; gap: 4px 12px; }
+.ajustes { display: flex; flex-direction: column; padding: 4px 16px; }
+.ajustes .enlace {
+  text-align: left;
+  text-decoration: none;
+  color: var(--texto);
+  padding: 14px 0;
+  border-bottom: 1px solid var(--borde);
+}
+.ajustes .enlace:last-child { border-bottom: 0; color: var(--rojo); }
+#lista-apuestas .botones { flex-wrap: wrap; }
 
 .error { color: var(--rojo); min-height: 1.2em; margin: 0; font-size: 14px; }
 .aviso {

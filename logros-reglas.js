@@ -147,6 +147,10 @@ export function evaluar(uid, datos) {
     if (m.tipo === "quitar" && m.para === uid) { saldo -= m.puntos; cambia = true; }
     if (m.tipo === "canje" && m.de === uid) { saldo -= m.puntos; haGastado = true; cambia = true; }
     if (!cambia || m.ms < desde) continue;
+    if (m.tipo === "apuesta" && (m.de === uid || m.para === uid)) {
+      saldo += m.para === uid ? m.puntos : -m.puntos;
+      cambia = true;
+    }
     logra("ahorrador", !haGastado && saldo >= 100);
     logra("premio_gordo", saldo === 777);
     logra("ultimo_hueso", m.tipo === "canje" && saldo === 0);

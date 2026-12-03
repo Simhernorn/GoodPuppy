@@ -1,5 +1,4 @@
-// ===== sw.js (sustituir CACHE y SHELL) =====
-const CACHE = "puntos-v4";
+const CACHE = "puntos-v5";
 const SHELL = [
   "./",
   "index.html",
@@ -11,6 +10,7 @@ const SHELL = [
   "logros-reglas.js",
   "animo.js",
   "festejo.js",
+  "apuestas.js",
   "firebase-config.js",
   "manifest.json",
   "icons/icon-192.png",

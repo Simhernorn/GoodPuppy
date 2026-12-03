@@ -34,7 +34,7 @@ export function revisarRecibidos(movs, uid) {
   if (document.hidden) return;
 
   const max = movs
-    .filter((m) => !m.borrado && (m.tipo === "dar" || m.tipo === "bonus") && m.para === uid)
+    .filter((m) => !m.borrado && m.para === uid && (m.tipo === "dar" || m.tipo === "bonus" || (m.tipo === "apuesta" && !m.empate)))
     .reduce((t, m) => Math.max(t, m.ms), 0);
   const clave = `festejo_visto_${uid}`;
   const previo = leer(clave);

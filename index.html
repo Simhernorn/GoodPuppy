@@ -68,14 +68,6 @@
           <input id="dar-motivo" type="text" maxlength="120" placeholder="Motivo (Ej. 'ha sido un buen chico' o 'se ha comportado bien')">
           <button type="submit" id="btn-dar" class="boton">Dar puntos</button>
         </form>
-
-        <div class="tarjeta ajustes">
-          <button type="button" class="enlace" id="btn-nombre">Cambiar mi nombre</button>
-          <button type="button" class="enlace" id="btn-cumple">Mi cumpleaños</button>
-          <button type="button" class="enlace" id="btn-webhook">Avisos de Discord</button>
-          <button type="button" class="enlace" id="btn-tema">Tema: automático</button>
-          <button type="button" class="enlace" id="btn-salir">Cerrar sesión</button>
-        </div>
       </section>
 
       <!-- RECOMPENSAS -->
@@ -146,6 +138,26 @@
       <section id="vista-logros" class="vista oculto">
         <div id="contenido-logros"></div>
       </section>
+
+      <section id="vista-apuestas" class="vista oculto">
+        <form id="form-apuesta" class="tarjeta formulario">
+          <h2>Nueva apuesta</h2>
+          <input id="apuesta-titulo" type="text" maxlength="80" placeholder="Ej.: Quién gana la partida" required>
+          <input id="apuesta-puntos" type="number" min="1" max="10000" step="1" inputmode="numeric" placeholder="Puntos que apuesta cada uno" required>
+          <button type="submit" class="boton">Proponer apuesta</button>
+        </form>
+        <div id="lista-apuestas" class="lista"></div>
+      </section>
+
+      <section id="vista-ajustes" class="vista oculto">
+        <div class="tarjeta ajustes">
+          <button type="button" class="enlace" id="btn-nombre">Cambiar mi nombre</button>
+          <button type="button" class="enlace" id="btn-cumple">Mi cumpleaños</button>
+          <button type="button" class="enlace" id="btn-webhook">Avisos de Discord</button>
+          <button type="button" class="enlace" id="btn-tema">Tema: automático</button>
+          <button type="button" class="enlace" id="btn-salir">Cerrar sesión</button>
+        </div>
+      </section>
     </main>
 
     <!-- Menú desplegable (hamburguesa): aquí van el resto de secciones.
@@ -156,6 +168,8 @@
       <button type="button" class="tab menu-item" data-tab="rachas"><span>🔥</span>Rachas</button>
       <button type="button" class="tab menu-item" data-tab="logros"><span>🏆</span>Logros</button>
       <button type="button" class="tab menu-item" data-tab="historial"><span>🕑</span>Historial</button>
+      <button type="button" class="tab menu-item" data-tab="apuestas"><span>🎲</span>Apuestas</button>
+      <button type="button" class="tab menu-item" data-tab="ajustes"><span>⚙️</span>Ajustes</button>
     </div>
 
     <nav class="barra">
