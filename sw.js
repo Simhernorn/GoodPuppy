@@ -1,11 +1,14 @@
 // Service worker sencillo: primero red (para que siempre tengas la última versión)
 // y, si no hay conexión, usa lo que haya guardado.
-const CACHE = "puntos-v1";
+const CACHE = "puntos-v2";
 const SHELL = [
   "./",
   "index.html",
   "style.css",
+  "logros.css",
   "app.js",
+  "logros.js",
+  "logros-reglas.js",
   "firebase-config.js",
   "manifest.json",
   "icons/icon-192.png",

@@ -16,6 +16,7 @@
     try { var t = localStorage.getItem("tema"); if (t) document.documentElement.dataset.tema = t; } catch (e) {}
   </script>
   <link rel="stylesheet" href="style.css">
+  <link rel="stylesheet" href="logros.css">
   <title>Good Puppy</title>
 </head>
 <body>
@@ -139,6 +140,11 @@
           recibes ese día (no sobre los que te quitan) y se suma a tu saldo al terminar el día.
         </p>
       </section>
+
+      <!-- LOGROS (lo dibuja logros.js) -->
+      <section id="vista-logros" class="vista oculto">
+        <div id="contenido-logros"></div>
+      </section>
     </main>
 
     <!-- Menú desplegable (hamburguesa): aquí van el resto de secciones.
@@ -147,6 +153,7 @@
     <div id="menu" class="menu oculto">
       <button type="button" class="tab menu-item" data-tab="sugerencias"><span>💡</span>Sugerencias</button>
       <button type="button" class="tab menu-item" data-tab="rachas"><span>🔥</span>Rachas</button>
+      <button type="button" class="tab menu-item" data-tab="logros"><span>🏆</span>Logros</button>
       <button type="button" class="tab menu-item" data-tab="historial"><span>🕑</span>Historial</button>
     </div>
 
@@ -155,6 +162,18 @@
       <button type="button" class="menu-btn" id="btn-menu" aria-haspopup="true"><span>☰</span>Menú</button>
       <button type="button" class="tab" data-tab="recompensas"><span>🎁</span>Recompensas</button>
     </nav>
+  </div>
+
+  <!-- Aviso de logro desbloqueado -->
+  <div id="aviso-logro" class="aviso-logro oculto" role="dialog" aria-modal="true">
+    <div class="caja">
+      <p>¡Logro desbloqueado!</p>
+      <div class="logo" id="aviso-logro-icono"></div>
+      <h2 id="aviso-logro-nombre"></h2>
+      <p id="aviso-logro-desc"></p>
+      <p id="aviso-logro-resto"></p>
+      <button type="button" class="boton" id="aviso-logro-ok">Genial</button>
+    </div>
   </div>
 
   <div id="toast" class="toast"></div>
@@ -184,5 +203,6 @@
   </script>
 
   <script type="module" src="app.js"></script>
+  <script type="module" src="logros.js"></script>
 </body>
 </html>

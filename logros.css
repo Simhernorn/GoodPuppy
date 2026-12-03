@@ -1,0 +1,53 @@
+/* Sección Logros y aviso de logro desbloqueado (usa los colores de style.css) */
+.boton.ancho { width: 100%; margin-bottom: 16px; }
+
+.selector { display: flex; gap: 8px; margin-bottom: 16px; }
+.selector button {
+  flex: 1;
+  font: inherit;
+  font-weight: 600;
+  padding: 10px 8px;
+  border: 1px solid var(--borde);
+  background: var(--campo);
+  color: var(--texto);
+  border-radius: 12px;
+  cursor: pointer;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.selector button.activo { background: var(--rosa); color: #fff; border-color: var(--rosa); }
+
+.logro.bloqueado .icono { filter: grayscale(1); opacity: .5; }
+.logro .boton { white-space: nowrap; }
+.condiciones {
+  background: var(--rosa-suave);
+  color: var(--aviso-texto);
+  border-radius: 12px;
+  padding: 10px 12px;
+  font-size: 14px;
+}
+.progreso { height: 8px; border-radius: 999px; background: var(--borde); overflow: hidden; }
+.progreso div { height: 100%; background: var(--rosa); }
+
+.aviso-logro {
+  position: fixed;
+  inset: 0;
+  z-index: 60;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 24px;
+  background: rgba(0, 0, 0, .5);
+}
+.aviso-logro .caja {
+  width: min(320px, 100%);
+  background: var(--tarjeta);
+  border: 1px solid var(--borde);
+  border-radius: var(--radio);
+  padding: 24px 20px;
+  text-align: center;
+}
+.aviso-logro p { margin: 0 0 12px; color: var(--gris); }
+.aviso-logro h2 { margin: 6px 0; }
+.aviso-logro .boton { width: 100%; }
