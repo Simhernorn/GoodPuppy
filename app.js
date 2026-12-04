@@ -9,6 +9,8 @@ import {
 import { firebaseConfig } from "./firebase-config.js";
 import { festejar, revisarRecibidos } from "./festejo.js";
 import { escucharApuestas, renderApuestas, enApuestas } from "./apuestas.js";
+import { iniciarFiltros, filtrar } from "./filtros.js";
+import { MAX_METAS, metasValidas, botonMeta, alternarMeta, renderMetas } from "./metas.js";
 
 const app = initializeApp(firebaseConfig);
 const auth = getAuth(app);
@@ -61,6 +63,7 @@ let modo = "dar";       // "dar" o "quitar"
 
 const nombreDe = (uid) => users[uid]?.nombre || "Alguien";
 const parejaId = () => Object.keys(users).find((id) => id !== me?.uid) || null;
+const misMetas = () => metasValidas(users[me.uid]?.metas, recs, me.uid);
 
 // Los movimientos borrados no cuentan para nada (saldo, racha, bonus), pero siguen guardados.
 function saldo(uid) {
@@ -767,6 +770,12 @@ document.addEventListener("click", (e) => {
     borrarMovimiento(id);
   }
 
+  if (btn.dataset.accion === "meta") {
+    const metas = alternarMeta(misMetas(), id);
+    if (!metas) return toast(`Solo puedes tener ${MAX_METAS} objetivos. Quita uno antes.`);
+    setDoc(doc(db, "users", me.uid), { metas }, { merge: true }).catch(fallo);
+  }
+
   if (btn.dataset.accion === "reaccionar") {
     reaccionar(id);
   }
@@ -973,6 +982,7 @@ $("#btn-tema").addEventListener("click", () => {
 
 mediaOscuro.addEventListener("change", aplicarTema);
 aplicarTema();
+iniciarFiltros(render);
 
 /* ---------- Dibujado ---------- */
 function renderRachas(pid) {
@@ -1165,6 +1175,8 @@ function render() {
 
   // Recompensas para canjear (las que mi pareja ha creado para mí)
   const misPuntos = saldo(me.uid) - reservados(me.uid);
+  const metas = misMetas();
+  renderMetas({ metas, recs, puntos: misPuntos, pendienteDe });
   const paraMi = recs.filter((r) => r.paraUid === me.uid).sort((a, b) => a.coste - b.coste);
   $("#lista-canje").innerHTML = paraMi.length
     ? paraMi.map((r) => {
@@ -1175,6 +1187,7 @@ function render() {
         <div class="texto">
           <div class="titulo">${esc(r.nombre)}</div>
           <div class="detalle">Por ${esc(nombreDe(r.creadaPor))}</div>
+          ${botonMeta(r.id, metas)}
         </div>
         <div class="coste">${r.coste}</div>
         <button class="boton chico" data-accion="canjear" data-id="${r.id}" ${enCurso || misPuntos < r.coste ? "disabled" : ""}>${enCurso ? "Pendiente" : "Canjear"}</button>
@@ -1203,7 +1216,7 @@ function render() {
     : `<div class="vacio">Aún no has creado ninguna.</div>`;
 
   // Historial (los movimientos borrados se quedan, tachados y con quién los borró)
-  const orden = [...movs].sort((a, b) => b.ms - a.ms);
+  const orden = filtrar(movs, me.uid, nombrePareja).sort((a, b) => b.ms - a.ms);
   $("#lista-hist").innerHTML = orden.length
     ? orden.map((m) => conReaccion(m, (() => {
         if (m.tipo === "dar" || m.tipo === "quitar") {
@@ -1288,7 +1301,7 @@ function render() {
           <div class="cantidad menos">−${m.puntos}</div>
         </div>`;
       })())).join("")
-    : `<div class="vacio">Aquí aparecerá todo lo que hagáis.</div>`;
+    : `<div class="vacio">${movs.length ? "Ningún movimiento coincide con los filtros." : "Aquí aparecerá todo lo que hagáis."}</div>`;
 }
 
 /* ---------- Service worker (PWA) ---------- */

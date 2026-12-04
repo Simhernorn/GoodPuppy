@@ -1,4 +1,4 @@
-const CACHE = "puntos-v5";
+const CACHE = "puntos-v7";
 const SHELL = [
   "./",
   "index.html",
@@ -11,6 +11,8 @@ const SHELL = [
   "animo.js",
   "festejo.js",
   "apuestas.js",
+  "filtros.js",
+  "metas.js",
   "firebase-config.js",
   "manifest.json",
   "icons/icon-192.png",

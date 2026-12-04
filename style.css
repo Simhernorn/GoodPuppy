@@ -353,3 +353,20 @@ input:focus { outline: 2px solid var(--rosa); border-color: transparent; }
   z-index: 70;
   pointer-events: none;
 }
+
+.filtros { display: flex; flex-direction: column; gap: 8px; }
+.filtros select {
+  font: inherit;
+  width: 100%;
+  padding: 10px 12px;
+  border: 1px solid var(--borde);
+  border-radius: 12px;
+  background: var(--campo);
+  color: var(--texto);
+}
+
+.meta { margin-top: 14px; overflow-wrap: anywhere; }
+.meta .titulo { font-weight: 600; margin-bottom: 6px; }
+.meta .detalle { color: var(--gris); font-size: 13px; margin-top: 4px; }
+.meta .boton { margin-top: 8px; width: 100%; }
+.btn-meta { font-size: 13px; padding: 6px 0 0; }
