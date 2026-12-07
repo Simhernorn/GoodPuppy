@@ -15,6 +15,7 @@
   --toast-bg: #2b2430;
   --toast-texto: #ffffff;
   color-scheme: light;
+  --fuente: Consolas, "Inconsolata", Menlo, "SF Mono", "DejaVu Sans Mono", "Roboto Mono", monospace;
 }
 
 /* Tema oscuro elegido a mano */
@@ -63,8 +64,8 @@ html, body {
   margin: 0;
   background: var(--bg);
   color: var(--texto);
-  font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
-  font-size: 16px;
+  font-family: var(--fuente);
+  font-size: 17px;
 }
 
 .oculto { display: none !important; }
@@ -370,3 +371,5 @@ input:focus { outline: 2px solid var(--rosa); border-color: transparent; }
 .meta .detalle { color: var(--gris); font-size: 13px; margin-top: 4px; }
 .meta .boton { margin-top: 8px; width: 100%; }
 .btn-meta { font-size: 13px; padding: 6px 0 0; }
+
+button, input, select, textarea { font-family: inherit; }

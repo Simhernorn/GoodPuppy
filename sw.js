@@ -1,4 +1,4 @@
-const CACHE = "puntos-v7";
+const CACHE = "puntos-v8";
 const SHELL = [
   "./",
   "index.html",
@@ -18,3 +18,5 @@ const SHELL = [
   "icons/icon-192.png",
   "icons/icon-512.png"
 ];
+
+const sdk = ["www.gstatic.com", "fonts.googleapis.com", "fonts.gstatic.com"].includes(url.hostname);
